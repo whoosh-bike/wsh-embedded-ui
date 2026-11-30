@@ -129,6 +129,12 @@
 #define WEUI_USE_COMPONENT__DEMO 1
 #endif
 
+/** @brief The dot panel pass (weui_gfx_dots): a picture shown as dots with a trail. Off unless
+ *         a product asks for it */
+#ifndef WEUI_USE_COMPONENT__DOTS
+#define WEUI_USE_COMPONENT__DOTS 0
+#endif
+
 /* gfx/vector: vector scenes and the rasteriser behind them. A host whose scenes all draw
  * themselves (Vtbl Render) carries only their buffers then, sized by its panel: a few dozen
  * KiB on a large one, so a product that never builds a vector scene drops it */

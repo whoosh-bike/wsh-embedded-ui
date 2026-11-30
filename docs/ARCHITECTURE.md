@@ -91,6 +91,7 @@ primitive API:
 | `weui_gfx_mask` | Masks built from shapes; a paint keeps inside or outside |
 | `weui_gfx_stroke` | Stroke or outline of a path, as another path: joins and caps |
 | `weui_gfx_scene` | A frame's items kept for redraw; damage rectangles; `Present()` |
+| `weui_gfx_dots` | A small grid drawn out as dots with a fading trail: a cell a dot, only changed cells stamped |
 
 The core draws one shape at a time: the rasteriser accumulator, the stroke contour buffer
 and the fill colour tables are static. A scene is the caller's storage and keeps its items,
@@ -109,6 +110,16 @@ what changed and `Present()` puts it on the panel. A transition into or out of s
 can borrow the driver's frames (`cfg.FramesOpen` / `FramesClose`) and draw the scene whole
 into them with `WeUi_Gfx_Scene_DrawToFrame()`. `cfg.OverlayItems` adds items over every
 vector scene, `cfg.Present` lets a driver push the frame its own way.
+
+### Dots instead of pixels
+
+`weui_gfx_dots` takes a picture the caller has already made small - a grid of cells, a cell
+a dot, a `WeUi_Gfx_Target_t` of its own - and draws it out as round dots: a cell that changed
+gets its dot stamped, the black between the dots is never touched. A cell keeps its colour
+and fades by `Cfg.Decay` levels a second, so a move leaves a trail. A scene drawn at a grid's
+coordinates rather than the panel's costs a cell a pixel: 29x29 cells are 841 of them against
+217 156 on a 466 px panel, and a still picture costs no drawing at all. The pass returns the
+boxes the changed dots lie in, merged into a handful, for the caller to send as windows.
 
 ### Two cores at once
 
