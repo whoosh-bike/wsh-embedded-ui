@@ -17,6 +17,7 @@
 #include "weui_gfx_animation.h"
 #include "weui_gfx_base.h"
 #include "weui_gfx_colors.h"
+#include "weui_gfx_dots.h"
 #include "weui_gfx_effects.h"
 #include "weui_gfx_fill.h"
 #include "weui_gfx_fps_control.h"
@@ -2629,6 +2630,149 @@ static void Test_TransitionsInBands(void) {
 }
 #endif /* WEUI_DISPLAY_BANDS && WEUI_DISPLAY_FRAME_MEM */
 
+static void Test_Dots(void) {
+	enum {
+		DOT_W		  = 40,
+		DOT_H		  = 40,
+		DOT_COLUMNS	  = 4,
+		DOT_ROWS	  = 4,
+		DOT_PITCH	  = 10,
+		DOT_SIZE	  = 6,
+		DOT_BRIGHT	  = 8,
+		DOT_BRIGHT_AT = 10,
+	};
+	static u16 frame[DOT_W * DOT_H];
+	static WeUi_Gfx_Dots_t dots;
+	u16 grid[DOT_COLUMNS * DOT_ROWS] = {0};
+	const WeUi_Gfx_DotsCfg_t cfg	 = {
+		.Columns   = DOT_COLUMNS,
+		.Rows	   = DOT_ROWS,
+		.Pitch	   = DOT_PITCH,
+		.Dot	   = DOT_SIZE,
+		.DotBright = DOT_BRIGHT,
+		.BrightAt  = DOT_BRIGHT_AT,
+		.Corner	   = 160,
+		.Shape	   = WEUI_GFX_DOTS_SQUARE,
+		.MonoShare = 0,
+		.Gamma	   = 1.0f,
+		.Mono	   = Rgb(255, 255, 255),
+		.Decay	   = 6.0f,
+	};
+	const WeUi_Gfx_Target_t target = {
+		.Format = WEUI_GFX_TARGET_RGB565,
+		.pBuf	= frame,
+		.Stride = DOT_W,
+		.Rect	= {0, 0, DOT_W, DOT_H},
+	};
+	WeUi_Gfx_ClipRect_t changed[8];
+	u8 changedNum;
+
+	CHECK(WeUi_Gfx_Dots_Init(&dots, &cfg) == RET_STATE_SUCCESS, "a good configuration refused");
+
+	/* One bright cell, the rest dark: its dot comes up, the others stay black */
+	grid[0] = 0xFFFF;
+	CHECK(WeUi_Gfx_Dots_Frame(&dots, grid, DOT_COLUMNS, 0.0f, &target, changed,
+							  NUM_ELEMENTS(changed), &changedNum) == RET_STATE_SUCCESS,
+		  "the frame refused");
+	CHECK(changedNum > 0, "the first frame changed nothing");
+	CHECK(frame[5 * DOT_W + 5] != 0, "the bright cell's dot is dark");
+	CHECK(frame[5 * DOT_W + 35] == 0, "a dark cell is lit");
+
+	u32 lit = 0;
+	for (u32 y = 0; y < DOT_PITCH; y++)
+		for (u32 x = 0; x < DOT_PITCH; x++)
+			lit += frame[y * DOT_W + x] != 0;
+	CHECK(lit > 0 && lit < DOT_PITCH * DOT_PITCH, "the first cell's dot covers %u of 100 px", lit);
+
+	/* The same grid again: nothing changed, so nothing was written */
+	CHECK(WeUi_Gfx_Dots_Frame(&dots, grid, DOT_COLUMNS, 0.0f, &target, changed,
+							  NUM_ELEMENTS(changed), &changedNum) == RET_STATE_SUCCESS,
+		  "the frame refused");
+	CHECK(changedNum == 0, "an unchanged frame changed something");
+
+	/* The cell goes out: its dot dims at once and fades out after it */
+	const u16 bright = frame[5 * DOT_W + 5];
+	grid[0]			 = 0;
+	CHECK(WeUi_Gfx_Dots_Frame(&dots, grid, DOT_COLUMNS, 1.0f / 60, &target, changed,
+							  NUM_ELEMENTS(changed), &changedNum) == RET_STATE_SUCCESS,
+		  "the frame refused");
+	CHECK(frame[5 * DOT_W + 5] != 0 && frame[5 * DOT_W + 5] < bright, "no trail: %04x",
+		  frame[5 * DOT_W + 5]);
+
+	for (u32 f = 0; f < 120; f++)
+		WeUi_Gfx_Dots_Frame(&dots, grid, DOT_COLUMNS, 1.0f / 60, &target, changed,
+							NUM_ELEMENTS(changed), &changedNum);
+	CHECK(frame[5 * DOT_W + 5] == 0, "the trail never went out");
+
+	/* A dot away from a cell's middle: the black between the dots is never touched */
+	u32 stray = 0;
+	for (u32 i = 0; i < DOT_W * DOT_H; i++)
+		stray += frame[i] != 0;
+	CHECK(stray == 0, "%u pixels lit with nothing to show", stray);
+
+	/* The gain lifts a dim cell: the same grey lights a brighter dot on a lower gamma */
+	u16 dim = 0x2104; /* a dark grey, a level or two of fifteen */
+	grid[0] = dim;
+	WeUi_Gfx_Dots_Init(&dots, &cfg);
+	WeUi_Gfx_Dots_Frame(&dots, grid, DOT_COLUMNS, 0.0f, &target, changed, NUM_ELEMENTS(changed),
+						&changedNum);
+	const u16 plain			  = frame[5 * DOT_W + 5];
+	WeUi_Gfx_DotsCfg_t litCfg = cfg;
+	litCfg.Gamma			  = 0.5f;
+	CHECK(WeUi_Gfx_Dots_Init(&dots, &litCfg) == RET_STATE_SUCCESS,
+		  "a lifted configuration refused");
+	WeUi_Gfx_Dots_Frame(&dots, grid, DOT_COLUMNS, 0.0f, &target, changed, NUM_ELEMENTS(changed),
+						&changedNum);
+	CHECK(plain != 0 && frame[5 * DOT_W + 5] > plain, "the gain did not lift a dim cell: %04x",
+		  frame[5 * DOT_W + 5]);
+
+	/* Every shape a dot comes in: a stamp with ink in it, never empty or wholly filled */
+	for (u8 shape = 0; shape < WEUI_GFX_DOTS_SHAPES; shape++) {
+		WeUi_Gfx_DotsCfg_t shapeCfg = cfg;
+		shapeCfg.Shape				= shape;
+		CHECK(WeUi_Gfx_Dots_Init(&dots, &shapeCfg) == RET_STATE_SUCCESS, "shape %u refused", shape);
+		grid[0] = 0xFFFF;
+		WeUi_Gfx_Dots_Frame(&dots, grid, DOT_COLUMNS, 0.0f, &target, changed, NUM_ELEMENTS(changed),
+							&changedNum);
+		lit = 0;
+		for (u32 y = 0; y < DOT_PITCH; y++)
+			for (u32 x = 0; x < DOT_PITCH; x++)
+				lit += frame[y * DOT_W + x] != 0;
+		CHECK(lit > 4 && lit < DOT_PITCH * DOT_PITCH, "shape %u covers %u of 100 px", shape, lit);
+	}
+
+	/* A monochrome pass: a red cell's dot comes out grey, its level the red's brightness */
+	WeUi_Gfx_DotsCfg_t monoCfg = cfg;
+	monoCfg.MonoShare		   = 255;
+	CHECK(WeUi_Gfx_Dots_Init(&dots, &monoCfg) == RET_STATE_SUCCESS, "a mono configuration refused");
+	grid[0] = 0xF800; /* red */
+	WeUi_Gfx_Dots_Frame(&dots, grid, DOT_COLUMNS, 0.0f, &target, changed, NUM_ELEMENTS(changed),
+						&changedNum);
+	const u16 mono = frame[5 * DOT_W + 5];
+	CHECK((mono >> 11) == (mono & 0x1F) && ((mono >> 5) & 0x3F) == 2 * (mono >> 11),
+		  "a mono dot is not grey: %04x", mono);
+
+	/* What a pass cannot be */
+	WeUi_Gfx_DotsCfg_t bad = cfg;
+	bad.Columns			   = 0;
+	CHECK(WeUi_Gfx_Dots_Init(&dots, &bad) == RET_STATE_ERR_PARAM, "no columns");
+	bad		= cfg;
+	bad.Dot = DOT_PITCH + 1;
+	CHECK(WeUi_Gfx_Dots_Init(&dots, &bad) == RET_STATE_ERR_PARAM, "a dot wider than its pitch");
+	bad			 = cfg;
+	bad.BrightAt = WEUI_GFX_DOTS_LEVEL_MAX + 1;
+	CHECK(WeUi_Gfx_Dots_Init(&dots, &bad) == RET_STATE_ERR_PARAM, "a level past the top");
+	bad		  = cfg;
+	bad.Decay = -1.0f;
+	CHECK(WeUi_Gfx_Dots_Init(&dots, &bad) == RET_STATE_ERR_PARAM, "a negative decay");
+	bad		  = cfg;
+	bad.Gamma = 0.0f;
+	CHECK(WeUi_Gfx_Dots_Init(&dots, &bad) == RET_STATE_ERR_PARAM, "a gamma of zero");
+	bad		  = cfg;
+	bad.Shape = WEUI_GFX_DOTS_SHAPES;
+	CHECK(WeUi_Gfx_Dots_Init(&dots, &bad) == RET_STATE_ERR_PARAM, "a shape past the last one");
+}
+
 static const Test_t Tests[] = {
 	{"rect_zero_size", Test_RectZeroSize},
 	{"rect_fill_keeps_input", Test_RectFillKeepsInput},
@@ -2702,6 +2846,7 @@ static const Test_t Tests[] = {
 #if WEUI_DISPLAY_BANDS && WEUI_DISPLAY_FRAME_MEM
 	{"transitions_in_bands", Test_TransitionsInBands},
 #endif /* WEUI_DISPLAY_BANDS && WEUI_DISPLAY_FRAME_MEM */
+	{"dots", Test_Dots},
 };
 
 int main(int argc, char** argv) {
