@@ -27,6 +27,14 @@
  * or DotBright across from BrightAt up: a bright cell's dot swells. Both fit in Pitch, so dots
  * never overlap.
  *
+ * The shapes light the share of their cell that they cover, and that is the brightness the eye
+ * gets: a square all of it, a rounded one 0.9, a circle 0.78, a diamond 0.64, a triangle and a
+ * heart about a half. A smaller shape therefore reads dimmer at the same level - the level is
+ * per cell, the ink is per shape.
+ *
+ * A dot is always upright: a picture that turns turns inside the grid, the stamps do not. A
+ * panel of real LEDs would not turn either, and the grid keeps its own frame the same way.
+ *
  * The frame is the caller's, in the format of its choosing, and so is clearing it: the pass
  * writes the dots it changed and nothing else. The rectangle it returns is what to send to the
  * panel - not the whole screen.
