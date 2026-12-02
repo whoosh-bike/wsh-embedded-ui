@@ -3,6 +3,7 @@
 
 #include "weui_gfx_adapter.h"
 #include "weui_gfx_fill.h"
+#include "weui_gfx_font.h"
 
 /**
  * @file weui_gfx_scene.h
@@ -81,7 +82,19 @@ typedef enum {
 	WEUI_GFX_SCENE_FILL = 0,
 	WEUI_GFX_SCENE_SOFT,
 	WEUI_GFX_SCENE_MASK, /**< never drawn: cuts the items it is attached to */
+	WEUI_GFX_SCENE_GLYPH, /**< a baked mask, blitted: text over any picture */
 } WEUI_GFX_SCENE_ITEM_t;
+
+/** @brief One glyph of a baked font, at the pen and the line's top */
+typedef struct {
+	const WeUi_Gfx_Font_t* pcFont;
+	const WeUi_Gfx_FontGlyph_t* pcGlyph;
+	WeUi_Gfx_PtPos_t X, Y; /* the pen and the line's top */
+	WeUi_Gfx_Color_t Colour;
+	u8 Alpha;
+	bool Turned;		   /* turned about Cx,Cy by the angle whose cosine and sine follow */
+	float Cx, Cy, Cos, Sin;
+} WeUi_Gfx_SceneGlyph_t;
 
 typedef struct {
 	u8 Mask; /**< the mask item */
@@ -91,8 +104,9 @@ typedef struct {
 typedef struct {
 	WEUI_GFX_SCENE_ITEM_t Kind;
 	union {
-		WeUi_Gfx_Paint_t Paint; /**< FILL: its pointers are the scene's at Draw() */
-		WeUi_Gfx_Soft_t Soft;	/**< SOFT: likewise */
+		WeUi_Gfx_Paint_t Paint;		   /**< FILL: its pointers are the scene's at Draw() */
+		WeUi_Gfx_Soft_t Soft;		   /**< SOFT: likewise */
+		WeUi_Gfx_SceneGlyph_t Glyph;   /**< GLYPH: the font it comes from is the caller's */
 	};
 	WeUi_Gfx_Affine_t Xf; /**< the paint's or the soft spot's transform, copied */
 	bool HasXf;
@@ -148,6 +162,27 @@ RET_STATE_t WeUi_Gfx_Scene_Fill(WeUi_Gfx_Scene_t* pScene, const WeUi_Gfx_Path_t*
 								const WeUi_Gfx_Paint_t* pcPaint, u8* pIdx);
 
 RET_STATE_t WeUi_Gfx_Scene_Soft(WeUi_Gfx_Scene_t* pScene, const WeUi_Gfx_Soft_t* pcSoft, u8* pIdx);
+
+/**
+ * @brief A baked glyph as an item, drawn like any other: over a picture, in the scene's own
+ *        coordinates, and only its box is damaged. It takes no clip and no transform, and a
+ *        scene drawn through the adapter without a target needs the frame as memory.
+ * @param x,y the pen and the line's top, as the masks were baked for
+ * @param alpha 0..255, so a character can come up gradually
+ */
+RET_STATE_t WeUi_Gfx_Scene_Glyph(WeUi_Gfx_Scene_t* pScene, const WeUi_Gfx_Font_t* pcFont,
+								 const WeUi_Gfx_FontGlyph_t* pcGlyph, WeUi_Gfx_PtPos_t x,
+								 WeUi_Gfx_PtPos_t y, WeUi_Gfx_Color_t colour, u8 alpha);
+
+/** @brief The same, turned about cx,cy: the text follows the character's tilt */
+RET_STATE_t WeUi_Gfx_Scene_GlyphTurned(WeUi_Gfx_Scene_t* pScene, const WeUi_Gfx_Font_t* pcFont,
+									   const WeUi_Gfx_FontGlyph_t* pcGlyph, float x, float y,
+									   WeUi_Gfx_Color_t colour, u8 alpha, float cx, float cy,
+									   float cos, float sin);
+
+/** @brief Add all currently visible glyphs of a laid-out text block to the scene */
+u16 WeUi_Gfx_Scene_Text(WeUi_Gfx_Scene_t* pScene, const WeUi_Gfx_FontText_t* pcText,
+						WeUi_Gfx_Color_t bodyCol, WeUi_Gfx_Color_t activeCol);
 
 /** @brief The path as a mask, wholly opaque, to Clip() items with */
 RET_STATE_t WeUi_Gfx_Scene_Mask(WeUi_Gfx_Scene_t* pScene, const WeUi_Gfx_Path_t* pcPath, u8* pIdx);
