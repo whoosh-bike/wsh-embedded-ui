@@ -20,6 +20,7 @@
 #include "weui_gfx_dots.h"
 #include "weui_gfx_effects.h"
 #include "weui_gfx_fill.h"
+#include "weui_gfx_font.h"
 #include "weui_gfx_fps_control.h"
 #include "weui_gfx_image.h"
 #include "weui_gfx_path.h"
@@ -2773,6 +2774,162 @@ static void Test_Dots(void) {
 	CHECK(WeUi_Gfx_Dots_Init(&dots, &bad) == RET_STATE_ERR_PARAM, "a shape past the last one");
 }
 
+// =================== Baked font ===================
+
+/* A two-glyph pack built by hand: the reader and the blitter are what is under test here, the
+ * baker itself is Python and checked by its own line probe */
+static void Test_Font(void) {
+	WeUi_Gfx_Font_Head_t head = {0};
+	memcpy(head.Magic, "WFNT", 4);
+	head.Version = WEUI_GFX_FONT_VERSION;
+	head.Glyphs	 = 2;
+	head.Line	 = 4;
+	head.Ascent	 = 3;
+	head.BitsSize = 3;
+	head.ExtSize  = 6;
+
+	const WeUi_Gfx_FontGlyph_t glyphs[2] = {
+		{.Code = 'A', .BitsAt = 0, .ExtAt = 0, .Adv = 5, .W = 2, .H = 2, .Ox = 0, .Oy = 0},
+		{.Code = 'B', .BitsAt = 2, .ExtAt = 4, .Adv = 3, .W = 1, .H = 1, .Ox = 1, .Oy = 0},
+	};
+	const u8 bits[3] = {0xF0, 0x0F, 0xF0};
+	const u8 ext[6]	 = {0, 0, 1, 1, 0, 0};
+
+	u8 pack[sizeof(head) + sizeof(glyphs) + sizeof(bits) + sizeof(ext)];
+	memcpy(pack, &head, sizeof(head));
+	memcpy(pack + sizeof(head), glyphs, sizeof(glyphs));
+	memcpy(pack + sizeof(head) + sizeof(glyphs), bits, sizeof(bits));
+	memcpy(pack + sizeof(head) + sizeof(glyphs) + sizeof(bits), ext, sizeof(ext));
+
+	WeUi_Gfx_Font_t font;
+	CHECK(WeUi_Gfx_Font_Load(&font, pack, sizeof(pack)) == RET_STATE_SUCCESS, "a good pack");
+	CHECK(font.Glyphs == 2 && font.Line == 4 && font.Ascent == 3, "the counts");
+
+	u8 broken[sizeof(pack)];
+	memcpy(broken, pack, sizeof(pack));
+	broken[0] = 'X';
+	CHECK(WeUi_Gfx_Font_Load(&font, broken, sizeof(broken)) == RET_STATE_ERR_PARAM, "the magic");
+	CHECK(WeUi_Gfx_Font_Load(&font, pack, sizeof(pack) - 1) == RET_STATE_ERR_PARAM, "the size");
+
+	CHECK(WeUi_Gfx_Font_Load(&font, pack, sizeof(pack)) == RET_STATE_SUCCESS, "back to the pack");
+	CHECK(WeUi_Gfx_Font_Glyph(&font, 'A') != NULL, "A is in");
+	CHECK(WeUi_Gfx_Font_Glyph(&font, 'Z') == NULL, "Z is not");
+	CHECK(WeUi_Gfx_Font_Advance(&font, 'A') == 5, "the advance");
+	CHECK(WeUi_Gfx_Font_Advance(&font, 'Z') == 0, "no advance for a missing glyph");
+
+	const WeUi_Gfx_FontGlyph_t* pcA = WeUi_Gfx_Font_Glyph(&font, 'A');
+	CHECK(WeUi_Gfx_Font_Level(&font, pcA, 1, 0) == 0, "the gap of the first row");
+	CHECK(WeUi_Gfx_Font_Level(&font, pcA, 1, 1) == 15, "the ink of the second row");
+
+	u16 pixels[64] = {0};
+	const WeUi_Gfx_Target_t target = {
+		.Format = WEUI_GFX_TARGET_RGB565,
+		.pBuf	= pixels,
+		.Stride = 8,
+		.Rect	= {.X0 = 0, .Y0 = 0, .X1 = 8, .Y1 = 8},
+	};
+	const WeUi_Gfx_Color_t white = Rgb(255, 255, 255);
+
+	CHECK(WeUi_Gfx_Font_Draw(&font, pcA, &target, 2, 1, white, 255, true) == RET_STATE_SUCCESS,
+		  "a draw");
+	CHECK(pixels[1 * 8 + 2] == 0xFFFF, "the ink at the pen");
+	CHECK(pixels[1 * 8 + 3] == 0, "the gap stays black");
+	CHECK(pixels[2 * 8 + 2] == 0, "the gap on the next row");
+	CHECK(pixels[2 * 8 + 3] == 0xFFFF, "the ink on the next row");
+
+	/* Halfway through a fade the ink is halfway to the colour */
+	memset(pixels, 0, sizeof(pixels));
+	CHECK(WeUi_Gfx_Font_Draw(&font, pcA, &target, 0, 0, white, 128, true) == RET_STATE_SUCCESS,
+		  "a dim draw");
+	CHECK(pixels[0] != 0 && pixels[0] != 0xFFFF, "a half-lit pixel is 0x%04x", pixels[0]);
+
+	/* On a picture the mask blends with what is under it */
+	for (u32 i = 0; i < NUM_ELEMENTS(pixels); i++)
+		pixels[i] = 0xF800;
+	CHECK(WeUi_Gfx_Font_Draw(&font, pcA, &target, 0, 0, white, 255, false) == RET_STATE_SUCCESS,
+		  "a draw over");
+	CHECK(pixels[0] == 0xFFFF && pixels[1] == 0xF800, "the ink covers, the gap stays red");
+
+	/* A glyph at the edge loses only the pixels past it */
+	memset(pixels, 0, sizeof(pixels));
+	CHECK(WeUi_Gfx_Font_Draw(&font, pcA, &target, 7, 0, white, 255, true) == RET_STATE_SUCCESS,
+		  "a draw at the edge");
+	CHECK(pixels[7] == 0xFFFF, "the last column is drawn");
+
+	/* UTF-8: two bytes a Cyrillic letter, a stray continuation byte a replacement */
+	const char* text  = "Привет";
+	const char* start = text;
+	CHECK(WeUi_Gfx_Font_Utf8(&text) == 0x41F && (text - start) == 2, "a Cyrillic letter");
+	CHECK(WeUi_Gfx_Font_Utf8(&text) == 0x440, "the next one");
+
+	const char* stray = "\x80";
+	CHECK(WeUi_Gfx_Font_Utf8(&stray) == 0xFFFD && stray[0] == '\0', "a stray byte");
+
+	/* A panel that takes the high byte first gets the same pixel, the other way round */
+	memset(pixels, 0, sizeof(pixels));
+	WeUi_Gfx_Target_t swapped = target;
+	swapped.Format			  = WEUI_GFX_TARGET_RGB565_BE;
+	CHECK(WeUi_Gfx_Font_Draw(&font, pcA, &swapped, 0, 0, white, 255, true) == RET_STATE_SUCCESS,
+		  "a draw into a big-endian frame");
+	CHECK(pixels[0] == 0xFFFF, "white is white either way");
+}
+
+/* An odd glyph width and a frame kept high byte first: the two ways a nibble stream and a
+ * stored pixel can be read wrong */
+static void Test_FontPacked(void) {
+	WeUi_Gfx_Font_Head_t head = {0};
+	memcpy(head.Magic, "WFNT", 4);
+	head.Version  = WEUI_GFX_FONT_VERSION;
+	head.Glyphs	  = 1;
+	head.Line	  = 2;
+	head.Ascent	  = 2;
+	head.BitsSize = 3;
+	head.ExtSize  = 4;
+
+	/* Three wide, two tall, rows one after another in one stream of nibbles */
+	const WeUi_Gfx_FontGlyph_t glyph = {
+		.Code = 'X', .BitsAt = 0, .ExtAt = 0, .Adv = 4, .W = 3, .H = 2, .Ox = 0, .Oy = 0,
+	};
+	const u8 bits[3] = {0xFF, 0xFF, 0x0F};
+	const u8 ext[4]	 = {0, 2, 0, 2};
+
+	u8 pack[sizeof(head) + sizeof(glyph) + sizeof(bits) + sizeof(ext)];
+	memcpy(pack, &head, sizeof(head));
+	memcpy(pack + sizeof(head), &glyph, sizeof(glyph));
+	memcpy(pack + sizeof(head) + sizeof(glyph), bits, sizeof(bits));
+	memcpy(pack + sizeof(head) + sizeof(glyph) + sizeof(bits), ext, sizeof(ext));
+
+	WeUi_Gfx_Font_t font;
+	CHECK(WeUi_Gfx_Font_Load(&font, pack, sizeof(pack)) == RET_STATE_SUCCESS, "the odd pack");
+
+	const WeUi_Gfx_FontGlyph_t* pcX = WeUi_Gfx_Font_Glyph(&font, 'X');
+	CHECK(pcX != NULL && pcX->W == 3, "three wide");
+
+	u16 pixels[64] = {0};
+	const WeUi_Gfx_Target_t target = {
+		.Format = WEUI_GFX_TARGET_RGB565,
+		.pBuf	= pixels,
+		.Stride = 8,
+		.Rect	= {.X0 = 0, .Y0 = 0, .X1 = 8, .Y1 = 8},
+	};
+	const WeUi_Gfx_Color_t white = Rgb(255, 255, 255);
+	CHECK(WeUi_Gfx_Font_Draw(&font, pcX, &target, 0, 0, white, 255, false) == RET_STATE_SUCCESS,
+		  "a draw");
+	CHECK(pixels[0] == 0xFFFF && pixels[1] == 0xFFFF && pixels[2] == 0xFFFF, "the first row");
+	CHECK(pixels[1 * 8 + 1] == 0, "the gap of the second row, its own place in the stream");
+	CHECK(pixels[1 * 8 + 0] == 0xFFFF && pixels[1 * 8 + 2] == 0xFFFF, "the ink of the second row");
+
+	/* Grey over black on a frame kept high byte first: the fast path must swap it */
+	const WeUi_Gfx_Color_t grey = Rgb(128, 128, 128);
+	memset(pixels, 0, sizeof(pixels));
+	WeUi_Gfx_Target_t swapped = target;
+	swapped.Format			  = WEUI_GFX_TARGET_RGB565_BE;
+	CHECK(WeUi_Gfx_Font_Draw(&font, pcX, &swapped, 0, 0, grey, 255, true) == RET_STATE_SUCCESS,
+		  "a draw into a big-endian frame");
+	const u16 grey565 = (u16)((15u << 11) | (31u << 5) | 15u);
+	CHECK(pixels[0] == (u16)((grey565 >> 8) | (grey565 << 8)), "the grey is stored swapped");
+}
+
 static const Test_t Tests[] = {
 	{"rect_zero_size", Test_RectZeroSize},
 	{"rect_fill_keeps_input", Test_RectFillKeepsInput},
@@ -2846,6 +3003,8 @@ static const Test_t Tests[] = {
 #if WEUI_DISPLAY_BANDS && WEUI_DISPLAY_FRAME_MEM
 	{"transitions_in_bands", Test_TransitionsInBands},
 #endif /* WEUI_DISPLAY_BANDS && WEUI_DISPLAY_FRAME_MEM */
+	{"font", Test_Font},
+	{"font_packed", Test_FontPacked},
 	{"dots", Test_Dots},
 };
 

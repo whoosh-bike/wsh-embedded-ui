@@ -135,6 +135,12 @@
 #define WEUI_USE_COMPONENT__DOTS 0
 #endif
 
+/** @brief The baked font (weui_gfx_font): trimmed 4-bit glyph masks from a host tool. Off
+ *         unless a product shows text of its own */
+#ifndef WEUI_USE_COMPONENT__FONT
+#define WEUI_USE_COMPONENT__FONT 0
+#endif
+
 /* gfx/vector: vector scenes and the rasteriser behind them. A host whose scenes all draw
  * themselves (Vtbl Render) carries only their buffers then, sized by its panel: a few dozen
  * KiB on a large one, so a product that never builds a vector scene drops it */

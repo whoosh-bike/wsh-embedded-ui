@@ -43,7 +43,8 @@ CFLAGS := -std=gnu2x -g -O1 -Wall -Wextra -Wno-unused-parameter -Wno-unused-func
 	-DWEUI_TEST_DISPLAY_GRAY=$(if $(filter GRAY,$(DISPLAY)),1,0) \
 	-DWEUI_TEST_LIB_GRAY=$(if $(filter GRAY,$(LIB)),1,0) \
 	-DWEUI_DISPLAY_BANDS=$(BANDS) -DWEUI_DISPLAY_FRAME_MEM=$(FRAME_MEM) \
-	-DWEUI_USE_COMPONENT__VECTOR=$(VECTOR) -DWEUI_USE_COMPONENT__DOTS=1
+	-DWEUI_USE_COMPONENT__VECTOR=$(VECTOR) -DWEUI_USE_COMPONENT__DOTS=1 \
+	-DWEUI_USE_COMPONENT__FONT=1
 
 INC := -I. -I$(WEUI)/host/sim -I$(EMBLIB) -I$(EMBLIB)/math -I$(EMBLIB)/string -I$(EMBLIB)/term \
 	$(addprefix -I$(WEUI)/,common external/fonts fs gfx/anima gfx/core gfx/demo gfx/draw \

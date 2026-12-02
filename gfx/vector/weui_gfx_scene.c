@@ -219,6 +219,101 @@ RET_STATE_t WeUi_Gfx_Scene_Soft(WeUi_Gfx_Scene_t* pScene, const WeUi_Gfx_Soft_t*
 	return RET_STATE_SUCCESS;
 }
 
+RET_STATE_t WeUi_Gfx_Scene_Glyph(WeUi_Gfx_Scene_t* pScene, const WeUi_Gfx_Font_t* pcFont,
+								 const WeUi_Gfx_FontGlyph_t* pcGlyph, WeUi_Gfx_PtPos_t x,
+								 WeUi_Gfx_PtPos_t y, WeUi_Gfx_Color_t colour, u8 alpha) {
+	if (pcFont == NULL || pcGlyph == NULL || alpha == 0 || pcGlyph->W <= 0 || pcGlyph->H <= 0)
+		return RET_STATE_ERR_PARAM;
+
+	WeUi_Gfx_SceneItem_t* pItem;
+	RETURN_IF_UNSUCCESS(WeUi_Gfx_Scene_New(pScene, WEUI_GFX_SCENE_GLYPH, NULL, 0, &pItem, NULL));
+	pItem->Glyph.pcFont	 = pcFont;
+	pItem->Glyph.pcGlyph = pcGlyph;
+	pItem->Glyph.Colour	 = colour;
+	pItem->Glyph.Alpha	 = alpha;
+	pItem->Glyph.X		 = x;
+	pItem->Glyph.Y		 = y;
+
+	const u8 scale = pcFont->Scale ? pcFont->Scale : 1;
+	const s16 left = (s16)(x + pcGlyph->Ox * scale);
+	const s16 top  = (s16)(y + pcGlyph->Oy * scale);
+	pItem->Bounds  = (WeUi_Gfx_ClipRect_t){
+		 .X0 = left,
+		 .Y0 = top,
+		 .X1 = (WeUi_Gfx_PtPos_t)(left + pcGlyph->W * scale),
+		 .Y1 = (WeUi_Gfx_PtPos_t)(top + pcGlyph->H * scale),
+	 };
+	return RET_STATE_SUCCESS;
+}
+
+RET_STATE_t WeUi_Gfx_Scene_GlyphTurned(WeUi_Gfx_Scene_t* pScene, const WeUi_Gfx_Font_t* pcFont,
+									   const WeUi_Gfx_FontGlyph_t* pcGlyph, float x, float y,
+									   WeUi_Gfx_Color_t colour, u8 alpha, float cx, float cy,
+									   float cos, float sin) {
+	RETURN_IF_UNSUCCESS(WeUi_Gfx_Scene_Glyph(pScene, pcFont, pcGlyph, 0, 0, colour, alpha));
+	WeUi_Gfx_SceneItem_t* pItem = &pScene->Items[pScene->ItemsNum - 1];
+	pItem->Glyph.X				 = x;
+	pItem->Glyph.Y				 = y;
+	pItem->Glyph.Turned			 = true;
+	pItem->Glyph.Cx				 = cx;
+	pItem->Glyph.Cy				 = cy;
+	pItem->Glyph.Cos			 = cos;
+	pItem->Glyph.Sin			 = sin;
+
+	/* The turned box: its corners about the centre */
+	const float scale = (float)(pcFont->Scale ? pcFont->Scale : 1);
+	const float left  = x + (float)pcGlyph->Ox * scale, top = y + (float)pcGlyph->Oy * scale;
+	const float w	  = (float)pcGlyph->W * scale, h = (float)pcGlyph->H * scale;
+	float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+	const float xs[4] = {left, left + w, left + w, left};
+	const float ys[4] = {top, top, top + h, top + h};
+	for (u32 i = 0; i < 4; i++) {
+		const float dx = xs[i] - cx, dy = ys[i] - cy;
+		const float rx = cx + dx * cos - dy * sin, ry = cy + dx * sin + dy * cos;
+		x0			   = GET_MIN(x0, rx), x1 = GET_MAX(x1, rx);
+		y0			   = GET_MIN(y0, ry), y1 = GET_MAX(y1, ry);
+	}
+	pItem->Bounds = (WeUi_Gfx_ClipRect_t){
+		.X0 = (WeUi_Gfx_PtPos_t)floorf(x0),
+		.Y0 = (WeUi_Gfx_PtPos_t)floorf(y0),
+		.X1 = (WeUi_Gfx_PtPos_t)ceilf(x1),
+		.Y1 = (WeUi_Gfx_PtPos_t)ceilf(y1),
+	};
+	return RET_STATE_SUCCESS;
+}
+
+u16 WeUi_Gfx_Scene_Text(WeUi_Gfx_Scene_t* pScene, const WeUi_Gfx_FontText_t* pcText,
+						WeUi_Gfx_Color_t bodyCol, WeUi_Gfx_Color_t activeCol) {
+#if WEUI_USE_COMPONENT__FONT
+	if (pScene == NULL || pcText == NULL || !pcText->Active)
+		return 0;
+
+	u16 added = 0;
+	for (u16 i = 0; i < pcText->GlyphNum; i++) {
+		const WeUi_Gfx_Font_t* pcFont	   = NULL;
+		const WeUi_Gfx_FontGlyph_t* pcMask = NULL;
+		s16 x = 0, y = 0;
+		WeUi_Gfx_Color_t col;
+		u8 alpha = 0;
+		if (!WeUi_Gfx_FontText_GlyphAt(pcText, i, bodyCol, activeCol, &pcFont, &pcMask, &x, &y,
+									   &col, &alpha))
+			continue;
+
+		if (WeUi_Gfx_Scene_Glyph(pScene, pcFont, pcMask, x, y, col, alpha) == RET_STATE_SUCCESS)
+			added++;
+		else if (pScene->Overflow)
+			break;
+	}
+	return added;
+#else
+	(void)pScene;
+	(void)pcText;
+	(void)bodyCol;
+	(void)activeCol;
+	return 0;
+#endif /* WEUI_USE_COMPONENT__FONT */
+}
+
 RET_STATE_t WeUi_Gfx_Scene_Mask(WeUi_Gfx_Scene_t* pScene, const WeUi_Gfx_Path_t* pcPath, u8* pIdx) {
 	if (pcPath->Broken)
 		return RET_STATE_ERR_PARAM;
@@ -328,6 +423,14 @@ static u32 WeUi_Gfx_Scene_Hash(const WeUi_Gfx_Scene_t* pcScene,
 		h = WeUi_Gfx_Scene_Mix(h, pcItem->Clips[i].Mask | (u32)pcItem->Clips[i].Mode
 															  << WEUI_GFX_SCENE_SHIFT);
 
+	if (pcItem->Kind == WEUI_GFX_SCENE_GLYPH) {
+		const WeUi_Gfx_SceneGlyph_t* pcGlyph = &pcItem->Glyph;
+		h = WeUi_Gfx_Scene_Mix(h, (u32)(uintptr_t)pcGlyph->pcFont);
+		h = WeUi_Gfx_Scene_Mix(h, (u32)(uintptr_t)pcGlyph->pcGlyph);
+		h = WeUi_Gfx_Scene_Mix(h, WeUi_Gfx_Transform_Color2Bytes(pcGlyph->Colour));
+		h = WeUi_Gfx_Scene_Mix(h, pcGlyph->Alpha);
+		return WeUi_Gfx_Scene_Mix(h, (u32)pcItem->Bounds.X0 | (u32)pcItem->Bounds.Y0 << 16);
+	}
 	if (pcItem->Kind == WEUI_GFX_SCENE_SOFT)
 		return WeUi_Gfx_Scene_MixSoft(h, pcItem);
 	if (pcItem->Kind == WEUI_GFX_SCENE_FILL)
@@ -451,6 +554,37 @@ static RET_STATE_t WeUi_Gfx_Scene_DrawItem(const WeUi_Gfx_Scene_t* pcScene,
 			WeUi_Gfx_Scene_CachedMask(pcScene, pcClip->Mask, pcBand, id, slot, &slot));
 		uses[usesNum++] =
 			(WeUi_Gfx_MaskUse_t){.pcMask = &CacheMasks[id][slot], .Mode = pcClip->Mode};
+	}
+
+	if (pcItem->Kind == WEUI_GFX_SCENE_GLYPH) {
+#if WEUI_USE_COMPONENT__FONT
+		const WeUi_Gfx_SceneGlyph_t* pcGlyph = &pcItem->Glyph;
+		WeUi_Gfx_Target_t bandTarget;
+		if (pcTarget)
+			bandTarget = *pcTarget;
+		else {
+			WeUi_Gfx_FrameMem_t mem;
+			if (!WeUi_Gfx_Adapter_FrameMem(WEUI_GFX_FRAME_DRAWING, &mem))
+				return RET_STATE_ERR_PARAM;
+			bandTarget = (WeUi_Gfx_Target_t){
+				.Format =
+					mem.Px == WEUI_GFX_FRAME_PX_RGB565 ? WEUI_GFX_TARGET_RGB565
+													   : WEUI_GFX_TARGET_RGB565_BE,
+				.pBuf	= (u16*)mem.pBuf + (u32)pcBand->Y0 * mem.Stride + (u32)pcBand->X0,
+				.Stride = mem.Stride,
+				.Rect	= *pcBand,
+			};
+		}
+		if (pcGlyph->Turned)
+			return WeUi_Gfx_Font_DrawTurned(pcGlyph->pcFont, pcGlyph->pcGlyph, &bandTarget,
+											(float)pcGlyph->X, (float)pcGlyph->Y, pcGlyph->Colour,
+											pcGlyph->Alpha, pcGlyph->Cx, pcGlyph->Cy,
+											pcGlyph->Cos, pcGlyph->Sin);
+		return WeUi_Gfx_Font_Draw(pcGlyph->pcFont, pcGlyph->pcGlyph, &bandTarget, pcGlyph->X,
+								  pcGlyph->Y, pcGlyph->Colour, pcGlyph->Alpha, false);
+#else
+		return RET_STATE_ERR_PARAM;
+#endif /* WEUI_USE_COMPONENT__FONT */
 	}
 
 	const WeUi_Gfx_Affine_t* pcXf = pcItem->HasXf ? &pcItem->Xf : NULL;
