@@ -23,6 +23,16 @@
  * its coverage times an alpha, which on a solid background is just another ready colour.
  */
 
+/** @brief A colour from 0xRRGGBB, as the page writes it: #A78BFA is 0xA78BFA */
+static inline WeUi_Gfx_Color_t WeUi_Gfx_Color_Hex(u32 rgb) {
+	const WeUi_Gfx_Color_t colour = {
+		.R = (u8)(rgb >> 16),
+		.G = (u8)(rgb >> 8),
+		.B = (u8)rgb,
+	};
+	return colour;
+}
+
 /** @brief The pack's first four bytes, then the version, so a stale file is refused */
 #define WEUI_GFX_FONT_MAGIC	  0x544E4657u /* "WFNT" */
 #define WEUI_GFX_FONT_VERSION 2u
