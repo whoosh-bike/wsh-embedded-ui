@@ -319,7 +319,9 @@ RET_STATE_t WeUi_Gfx_Font_DrawTurned(const WeUi_Gfx_Font_t* pcFont,
 	return RET_STATE_SUCCESS;
 }
 
-#define WEUI_GFX_FONT_TEXT_HURRY_MUL 4u
+/* The caller decides when the reveal is in a hurry; twice the normal pace is the library's
+ * default, calmer than the four times it was before */
+#define WEUI_GFX_FONT_TEXT_HURRY_MUL 2u
 #define WEUI_GFX_FONT_TEXT_INTRO_US	 240000u
 #define WEUI_GFX_FONT_TEXT_OUTRO_US	 280000u
 
@@ -337,6 +339,12 @@ static s16 WeUi_Gfx_FontText_SpanWidth(const WeUi_Gfx_FontTextBox_t* pcBox, s16 
 	const float inside = GET_MAX(0.0f, radius * radius - dy * dy);
 	const float half   = sqrtf(inside);
 	return (s16)GET_MAX(16.0f, 2.0f * half - 2.0f * (float)pcBox->Margin);
+}
+
+/* A sliding block is wrapped once to the central column: a line keeps its breaks and its X
+ * wherever the slide takes it, so the row above the centre is as wide as the row at it */
+static s16 WeUi_Gfx_FontText_ColumnWidth(const WeUi_Gfx_FontTextBox_t* pcBox) {
+	return (s16)GET_MAX(16, pcBox->Width - 2 * pcBox->Margin);
 }
 
 static u16 WeUi_Gfx_FontText_LineWidth(const WeUi_Gfx_Font_t* pcFont, const char* pcText,
@@ -400,14 +408,15 @@ static const char* WeUi_Gfx_FontText_LineEnd(const WeUi_Gfx_Font_t* pcFont, cons
 
 static u16 WeUi_Gfx_FontText_CountLines(const WeUi_Gfx_FontTextBox_t* pcBox,
 										const WeUi_Gfx_Font_t* pcFont, const char* pcText,
-										s16 top) {
+										s16 top, bool column) {
 	u16 lines		 = 0;
 	const char* pcAt = pcText;
 	while (*pcAt) {
 		const char* pcNext = NULL;
 		const s16 y		   = (s16)(top + lines * (pcFont->Line + pcBox->LineGap));
-		const char* pcEnd  = WeUi_Gfx_FontText_LineEnd(
-			 pcFont, pcAt, WeUi_Gfx_FontText_SpanWidth(pcBox, y, pcFont->Line), &pcNext);
+		const s16 width	   = column ? WeUi_Gfx_FontText_ColumnWidth(pcBox)
+									: WeUi_Gfx_FontText_SpanWidth(pcBox, y, pcFont->Line);
+		const char* pcEnd  = WeUi_Gfx_FontText_LineEnd(pcFont, pcAt, width, &pcNext);
 		if (pcEnd == pcAt)
 			break;
 		pcAt = pcNext;
@@ -422,7 +431,7 @@ static s16 WeUi_Gfx_FontText_BodyTop(const WeUi_Gfx_FontTextBox_t* pcBox,
 									 const WeUi_Gfx_Font_t* pcFont, const char* pcText) {
 	s16 top = pcBox->TopMin;
 	for (u32 round = 0; round < 3; round++) {
-		const u16 lines = WeUi_Gfx_FontText_CountLines(pcBox, pcFont, pcText, top);
+		const u16 lines = WeUi_Gfx_FontText_CountLines(pcBox, pcFont, pcText, top, false);
 		const s16 block = (s16)(lines * pcFont->Line + (lines - 1) * pcBox->LineGap);
 		s16 next		= (s16)((pcBox->Height - block) / 2);
 		next			= GET_MAX(next, pcBox->TopMin);
@@ -434,7 +443,8 @@ static s16 WeUi_Gfx_FontText_BodyTop(const WeUi_Gfx_FontTextBox_t* pcBox,
 }
 
 static u16 WeUi_Gfx_FontText_PlaceLine(WeUi_Gfx_FontText_t* pText, const WeUi_Gfx_Font_t* pcFont,
-									   const char* pcLine, const char* pcEnd, s16 y, u16 at) {
+									   const char* pcLine, const char* pcEnd, s16 y, u16 at,
+									   bool* pCut) {
 	const u16 width	 = WeUi_Gfx_FontText_LineWidth(pcFont, pcLine, pcEnd);
 	float pen		 = (float)(pText->Box.Width - width) / 2.0f;
 	const char* pcAt = pcLine;
@@ -464,6 +474,8 @@ static u16 WeUi_Gfx_FontText_PlaceLine(WeUi_Gfx_FontText_t* pText, const WeUi_Gf
 		pen += WeUi_Gfx_Font_Advance(pcFont, code);
 		at++;
 	}
+	if (pCut)
+		*pCut = pcAt < pcEnd;
 	return at;
 }
 
@@ -480,28 +492,47 @@ bool WeUi_Gfx_FontText_Show(WeUi_Gfx_FontText_t* pText, const WeUi_Gfx_FontTextB
 	const WeUi_Gfx_Font_t* pcBodyFont = pcBox->pcBodyFont;
 	const WeUi_Gfx_Font_t* pcTitleFont =
 		pcBox->pcTitleFont ? pcBox->pcTitleFont : pcBox->pcBodyFont;
-	const s16 bodyTop = WeUi_Gfx_FontText_BodyTop(pcBox, pcBodyFont, pcBody);
-	const s16 titleY  = (s16)(bodyTop - pcTitleFont->Line - pcBox->LineGap);
-	u16 at			  = 0;
+
+	/* A reply that fits keeps the chords of the rows it sits on: only a taller one is wrapped
+	 * to one column and slid, so that its breaks do not change under the move */
+	s16 bodyTop		   = WeUi_Gfx_FontText_BodyTop(pcBox, pcBodyFont, pcBody);
+	const u16 fitLines = WeUi_Gfx_FontText_CountLines(pcBox, pcBodyFont, pcBody, bodyTop, false);
+	const s16 fitBlock = (s16)(fitLines * pcBodyFont->Line + (fitLines - 1) * pcBox->LineGap);
+	const s16 room	   = (s16)(pcBox->Height - 2 * pcBox->TopMin);
+	const bool scroll  = pcBox->Scroll && fitBlock > room;
+	if (scroll)
+		bodyTop = (s16)(pcBox->Height / 2 - pcBodyFont->Line / 2);
+
+	const s16 lineStep = (s16)(pcBodyFont->Line + pcBox->LineGap);
+	const s16 titleY   = (s16)(bodyTop - pcTitleFont->Line - pcBox->LineGap);
+	u16 at			   = 0;
 
 	if (pcTitle && pcTitle[0]) {
 		const char* pcEnd = pcTitle + strlen(pcTitle);
-		at = WeUi_Gfx_FontText_PlaceLine(pText, pcTitleFont, pcTitle, pcEnd, titleY, at);
+		at = WeUi_Gfx_FontText_PlaceLine(pText, pcTitleFont, pcTitle, pcEnd, titleY, at, NULL);
 	}
 	pText->TitleNum = at;
 
 	u16 lines		 = 0;
+	bool truncated	 = false;
 	const char* pcAt = pcBody;
 	while (*pcAt && at < WEUI_GFX_FONT_TEXT_GLYPHS_MAX) {
 		const char* pcNext = NULL;
-		const s16 y		   = (s16)(bodyTop + lines * (pcBodyFont->Line + pcBox->LineGap));
-		const char* pcEnd  = WeUi_Gfx_FontText_LineEnd(
-			 pcBodyFont, pcAt, WeUi_Gfx_FontText_SpanWidth(pcBox, y, pcBodyFont->Line), &pcNext);
+		const s16 y		   = (s16)(bodyTop + lines * lineStep);
+		const s16 width	   = scroll ? WeUi_Gfx_FontText_ColumnWidth(pcBox)
+									: WeUi_Gfx_FontText_SpanWidth(pcBox, y, pcBodyFont->Line);
+		const char* pcEnd  = WeUi_Gfx_FontText_LineEnd(pcBodyFont, pcAt, width, &pcNext);
 		if (pcEnd == pcAt)
 			break;
-		at	 = WeUi_Gfx_FontText_PlaceLine(pText, pcBodyFont, pcAt, pcEnd, y, at);
-		pcAt = pcNext;
+
+		bool cut = false;
+		at		 = WeUi_Gfx_FontText_PlaceLine(pText, pcBodyFont, pcAt, pcEnd, y, at, &cut);
 		lines++;
+		if (cut) {
+			truncated = true;
+			break;
+		}
+		pcAt = pcNext;
 	}
 
 	if (at == pText->TitleNum)
@@ -518,6 +549,12 @@ bool WeUi_Gfx_FontText_Show(WeUi_Gfx_FontText_t* pText, const WeUi_Gfx_FontTextB
 	pText->SpanUs	  = (u64)steps * pcBox->StepUs;
 	pText->DoneUs	  = pText->SpanUs + pcBox->FadeUs * 3u;
 	pText->DoneWallUs = 0;
+	pText->HoldWallUs = 0;
+	pText->TargetUs	  = 0;
+	pText->Scroll	  = 0;
+	pText->ScrollMax  = scroll && lines > 0 ? (s16)((lines - 1) * lineStep) : 0;
+	pText->Scrolling  = scroll;
+	pText->Truncated  = truncated || *pcAt != '\0';
 	pText->Active	  = true;
 	return true;
 }
@@ -537,10 +574,95 @@ bool WeUi_Gfx_FontText_Visible(const WeUi_Gfx_FontText_t* pcText) {
 	return pcText != NULL && pcText->Active && pcText->ClockUs > 0;
 }
 
+/* When the hold that ends the block starts: the later of the reveal's end and the last Stay(),
+ * which is where the sound the text goes with stopped */
+static u64 WeUi_Gfx_FontText_HoldAt(const WeUi_Gfx_FontText_t* pcText) {
+	return GET_MAX(pcText->DoneWallUs, pcText->HoldWallUs);
+}
+
 bool WeUi_Gfx_FontText_Expired(const WeUi_Gfx_FontText_t* pcText) {
 	if (pcText == NULL || !pcText->Active)
 		return true;
-	return pcText->DoneWallUs != 0 && pcText->LastTickUs > pcText->DoneWallUs + pcText->Box.HoldUs;
+	if (pcText->DoneWallUs == 0)
+		return false;
+	return pcText->LastTickUs > WeUi_Gfx_FontText_HoldAt(pcText) + pcText->Box.HoldUs;
+}
+
+void WeUi_Gfx_FontText_Stay(WeUi_Gfx_FontText_t* pText, u64 nowUs) {
+	if (pText == NULL || !pText->Active)
+		return;
+	pText->HoldWallUs = nowUs;
+}
+
+/* When a glyph starts, on the reveal's clock: a word's letters share a start, a beat apart */
+static u64 WeUi_Gfx_FontText_Started(const WeUi_Gfx_FontText_t* pcText,
+									 const WeUi_Gfx_FontTextGlyph_t* pcGlyph) {
+	const u64 stagger = pcText->Box.WordReveal ? pcText->Box.StepUs / 4u : 0;
+	return (u64)pcGlyph->Start * pcText->Box.StepUs + (u64)pcGlyph->InWord * stagger;
+}
+
+/* The title is laid out first, so it is the glyphs before TitleNum that use its font */
+static const WeUi_Gfx_Font_t* WeUi_Gfx_FontText_GlyphFont(const WeUi_Gfx_FontText_t* pcText,
+														  u16 idx) {
+	return idx < pcText->TitleNum && pcText->Box.pcTitleFont ? pcText->Box.pcTitleFont
+															 : pcText->Box.pcBodyFont;
+}
+
+/* The slide is a function of the reveal's clock, not of the frames it was ticked on: a hold
+ * keeps it still, a hurrying clock catches up, and a long frame lands where it belongs */
+static s16 WeUi_Gfx_FontText_ScrollAt(const WeUi_Gfx_FontText_t* pcText) {
+	if (!pcText->Scrolling || pcText->ScrollMax <= 0 || pcText->TitleNum >= pcText->GlyphNum)
+		return 0;
+
+	const u16 first = pcText->TitleNum;
+	u16 row			= 0;
+	u64 rowStart	= WeUi_Gfx_FontText_Started(pcText, &pcText->Glyphs[first]);
+	s16 rowY		= pcText->Glyphs[first].Y;
+	u64 nextStart	= 0;
+
+	for (u16 i = (u16)(first + 1); i < pcText->GlyphNum; i++) {
+		if (pcText->Glyphs[i].Y == rowY)
+			continue;
+
+		const u64 began = WeUi_Gfx_FontText_Started(pcText, &pcText->Glyphs[i]);
+		if (began > pcText->ClockUs) {
+			nextStart = began;
+			break;
+		}
+		row++;
+		rowStart = began;
+		rowY	 = pcText->Glyphs[i].Y;
+	}
+
+	if (row == 0)
+		return 0;
+
+	/* A row that arrives before the one before it settles takes what is left: the block never
+	 * has to run backwards to put the new row at the centre. The slide is a wall-clock beat, so
+	 * a stretched reveal stretches its span on the reveal's own clock too */
+	u64 slideUs = pcText->Box.ScrollUs ? pcText->Box.ScrollUs : WEUI_GFX_FONT_TEXT_SCROLL_US;
+	if (pcText->TargetUs && pcText->DoneUs)
+		slideUs = slideUs * pcText->TargetUs / pcText->DoneUs;
+	if (nextStart > rowStart && nextStart - rowStart < slideUs)
+		slideUs = nextStart - rowStart;
+	if (slideUs == 0)
+		slideUs = 1;
+
+	const u64 age  = pcText->ClockUs > rowStart ? pcText->ClockUs - rowStart : 0;
+	const float u  = age >= slideUs ? 1.0f : (float)age / (float)slideUs;
+	const float k  = u * u * (3.0f - 2.0f * u);
+	const s16 step = (s16)(pcText->Box.pcBodyFont->Line + pcText->Box.LineGap);
+	s16 scroll	   = (s16)lroundf(((float)row - 1.0f + k) * (float)step);
+
+	if (scroll > pcText->ScrollMax)
+		scroll = pcText->ScrollMax;
+	return scroll < 0 ? 0 : scroll;
+}
+
+void WeUi_Gfx_FontText_SetSpan(WeUi_Gfx_FontText_t* pText, u64 spanUs) {
+	if (pText == NULL || !pText->Active)
+		return;
+	pText->TargetUs = spanUs;
 }
 
 void WeUi_Gfx_FontText_Tick(WeUi_Gfx_FontText_t* pText, WEUI_GFX_FONT_TEXT_PACE_t pace, u64 nowUs) {
@@ -552,18 +674,29 @@ void WeUi_Gfx_FontText_Tick(WeUi_Gfx_FontText_t* pText, WEUI_GFX_FONT_TEXT_PACE_
 	if (pace == WEUI_GFX_FONT_TEXT_PACE_HOLD)
 		return;
 
+	/* A known sound sets the pace: the own span is what the character rate gives, the target
+	 * is how long the sound lasts, so the last word settles with the voice */
+	u64 step = dt;
+	if (pText->TargetUs && pText->DoneUs) {
+		step = dt * pText->DoneUs / pText->TargetUs;
+		if (step == 0 && dt != 0)
+			step = 1;
+	}
+
 	pText->WallUs += dt;
-	pText->ClockUs += pace == WEUI_GFX_FONT_TEXT_PACE_HURRY ? dt * WEUI_GFX_FONT_TEXT_HURRY_MUL : dt;
+	pText->ClockUs += pace == WEUI_GFX_FONT_TEXT_PACE_HURRY ? step * WEUI_GFX_FONT_TEXT_HURRY_MUL
+															 : step;
 	if (pText->ClockUs >= pText->DoneUs && pText->DoneWallUs == 0)
 		pText->DoneWallUs = nowUs;
 	if (pText->ClockUs > pText->DoneUs)
 		pText->ClockUs = pText->DoneUs;
+
+	pText->Scroll = WeUi_Gfx_FontText_ScrollAt(pText);
 }
 
-float WeUi_Gfx_FontText_DimShare(const WeUi_Gfx_FontText_t* pcText) {
-	if (!WeUi_Gfx_FontText_Visible(pcText))
-		return 0.0f;
-
+/* The whole block comes up and goes away on the wall clock: the words are revealed inside it,
+ * and the same share dims the character behind it */
+static float WeUi_Gfx_FontText_BlockShare(const WeUi_Gfx_FontText_t* pcText) {
 	float inShare = 1.0f;
 	if (pcText->WallUs < WEUI_GFX_FONT_TEXT_INTRO_US) {
 		const float u = (float)pcText->WallUs / (float)WEUI_GFX_FONT_TEXT_INTRO_US;
@@ -572,9 +705,8 @@ float WeUi_Gfx_FontText_DimShare(const WeUi_Gfx_FontText_t* pcText) {
 
 	float outShare = 1.0f;
 	if (pcText->DoneWallUs != 0 && pcText->Box.HoldUs > WEUI_GFX_FONT_TEXT_OUTRO_US) {
-		const u64 held	= pcText->LastTickUs > pcText->DoneWallUs
-							  ? pcText->LastTickUs - pcText->DoneWallUs
-							  : 0;
+		const u64 from	= WeUi_Gfx_FontText_HoldAt(pcText);
+		const u64 held	= pcText->LastTickUs > from ? pcText->LastTickUs - from : 0;
 		const u64 start = pcText->Box.HoldUs - WEUI_GFX_FONT_TEXT_OUTRO_US;
 		if (held >= pcText->Box.HoldUs)
 			outShare = 0.0f;
@@ -584,6 +716,12 @@ float WeUi_Gfx_FontText_DimShare(const WeUi_Gfx_FontText_t* pcText) {
 		}
 	}
 	return inShare * outShare;
+}
+
+float WeUi_Gfx_FontText_DimShare(const WeUi_Gfx_FontText_t* pcText) {
+	if (!WeUi_Gfx_FontText_Visible(pcText))
+		return 0.0f;
+	return WeUi_Gfx_FontText_BlockShare(pcText);
 }
 
 static WeUi_Gfx_Color_t WeUi_Gfx_FontText_MixCol(WeUi_Gfx_Color_t a, WeUi_Gfx_Color_t b, u8 shareB) {
@@ -606,14 +744,30 @@ bool WeUi_Gfx_FontText_GlyphAt(const WeUi_Gfx_FontText_t* pcText, u16 idx, WeUi_
 		return false;
 
 	const WeUi_Gfx_FontTextGlyph_t* pcG = &pcText->Glyphs[idx];
-	const u64 stagger = pcText->Box.WordReveal ? pcText->Box.StepUs / 4u : 0;
-	const u64 started = (u64)pcG->Start * pcText->Box.StepUs + (u64)pcG->InWord * stagger;
+	const u64 started					= WeUi_Gfx_FontText_Started(pcText, pcG);
 	if (pcText->ClockUs < started)
 		return false;
 
-	const WeUi_Gfx_Font_t* pcFont = idx < pcText->TitleNum && pcText->Box.pcTitleFont
-										? pcText->Box.pcTitleFont
-										: pcText->Box.pcBodyFont;
+	const WeUi_Gfx_Font_t* pcFont = WeUi_Gfx_FontText_GlyphFont(pcText, idx);
+
+	/* The row's place above the centre is what dims it: every letter of the row takes the same
+	 * share, whatever its own rise; rows past the fade zone are not put into the frame */
+	u8 rowShare = 255;
+	if (pcText->Scrolling) {
+		const float step = (float)(pcText->Box.pcBodyFont->Line + pcText->Box.LineGap);
+		const float middle =
+			idx >= pcText->TitleNum
+				? (float)pcText->Box.Height / 2.0f +
+					  (float)(pcG->Y - pcText->Glyphs[pcText->TitleNum].Y) -
+					  (float)pcText->Scroll
+				: (float)pcG->Y + (float)pcFont->Line / 2.0f - (float)pcText->Scroll;
+		const float above = GET_MAX(0.0f, (float)pcText->Box.Height / 2.0f - middle);
+		const float share = 1.0f - above / ((float)WEUI_GFX_FONT_TEXT_FADE_ROWS * step);
+		if (share <= 0.0f)
+			return false;
+		rowShare = (u8)lroundf(GET_MIN(share, 1.0f) * 255.0f);
+	}
+
 	const WeUi_Gfx_FontGlyph_t* pcMask = WeUi_Gfx_Font_Glyph(pcFont, pcG->Code);
 	if (pcMask == NULL || pcMask->W <= 0 || pcMask->H <= 0)
 		return false;
@@ -640,9 +794,8 @@ bool WeUi_Gfx_FontText_GlyphAt(const WeUi_Gfx_FontText_t* pcText, u16 idx, WeUi_
 	}
 
 	if (pcText->DoneWallUs != 0 && pcText->Box.HoldUs > WEUI_GFX_FONT_TEXT_OUTRO_US) {
-		const u64 held	= pcText->LastTickUs > pcText->DoneWallUs
-							  ? pcText->LastTickUs - pcText->DoneWallUs
-							  : 0;
+		const u64 from	= WeUi_Gfx_FontText_HoldAt(pcText);
+		const u64 held	= pcText->LastTickUs > from ? pcText->LastTickUs - from : 0;
 		const u64 start = pcText->Box.HoldUs - WEUI_GFX_FONT_TEXT_OUTRO_US;
 		if (held >= pcText->Box.HoldUs)
 			return false;
@@ -654,13 +807,20 @@ bool WeUi_Gfx_FontText_GlyphAt(const WeUi_Gfx_FontText_t* pcText, u16 idx, WeUi_
 		}
 	}
 
+	const u8 blockShare = (u8)lroundf(WeUi_Gfx_FontText_BlockShare(pcText) * 255.0f);
+	alpha				= (u8)(((u32)alpha * blockShare + 127u) / 255u);
 	if (alpha == 0)
 		return false;
+	if (rowShare != 255) {
+		alpha = (u8)(((u32)alpha * rowShare + 127u) / 255u);
+		if (alpha == 0)
+			return false;
+	}
 
 	*ppcFont  = pcFont;
 	*ppcGlyph = pcMask;
 	*pX		  = pcG->X;
-	*pY		  = (s16)(pcG->Y + dy);
+	*pY		  = (s16)(pcG->Y + dy - (pcText->Scrolling ? pcText->Scroll : 0));
 	*pCol	  = col;
 	*pAlpha	  = alpha;
 	return true;

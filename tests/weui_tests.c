@@ -2930,6 +2930,205 @@ static void Test_FontPacked(void) {
 	CHECK(pixels[0] == (u16)((grey565 >> 8) | (grey565 << 8)), "the grey is stored swapped");
 }
 
+/* A text block taller than its box: one column, the first row centred, and each next row's
+ * first word starting a one-step slide that dims the rows it leaves above the centre */
+static bool FontText_Glyph(const WeUi_Gfx_FontText_t* pcText, u16 idx, s16* pX, s16* pY,
+						   u8* pAlpha) {
+	const WeUi_Gfx_Font_t* pcFont	   = NULL;
+	const WeUi_Gfx_FontGlyph_t* pcMask = NULL;
+	const WeUi_Gfx_Color_t white	   = Rgb(255, 255, 255);
+	WeUi_Gfx_Color_t col;
+	return WeUi_Gfx_FontText_GlyphAt(pcText, idx, white, white, &pcFont, &pcMask, pX, pY, &col,
+									 pAlpha);
+}
+
+static void Test_FontTextScroll(void) {
+	WeUi_Gfx_Font_Head_t head = {0};
+	memcpy(head.Magic, "WFNT", 4);
+	head.Version  = WEUI_GFX_FONT_VERSION;
+	head.Glyphs	  = 1;
+	head.Line	  = 5;
+	head.Ascent	  = 3;
+	head.BitsSize = 1;
+	head.ExtSize  = 4;
+
+	/* Two pixels of ink a row, the pen moving two: ten glyphs to a line of twenty */
+	const WeUi_Gfx_FontGlyph_t glyph = {
+		.Code = 'A', .BitsAt = 0, .ExtAt = 0, .Adv = 2, .W = 1, .H = 2, .Ox = 0, .Oy = 1,
+	};
+	const u8 bits[1] = {0xFF};
+	const u8 ext[4]	 = {0, 0, 0, 0};
+
+	u8 pack[sizeof(head) + sizeof(glyph) + sizeof(bits) + sizeof(ext)];
+	memcpy(pack, &head, sizeof(head));
+	memcpy(pack + sizeof(head), &glyph, sizeof(glyph));
+	memcpy(pack + sizeof(head) + sizeof(glyph), bits, sizeof(bits));
+	memcpy(pack + sizeof(head) + sizeof(glyph) + sizeof(bits), ext, sizeof(ext));
+
+	WeUi_Gfx_Font_t font;
+	CHECK(WeUi_Gfx_Font_Load(&font, pack, sizeof(pack)) == RET_STATE_SUCCESS, "the pack");
+
+	const WeUi_Gfx_FontTextBox_t box = {
+		.pcBodyFont = &font,
+		.Shape		= WEUI_GFX_FONT_TEXT_SHAPE_RECT,
+		.Width		= 20,
+		.Height		= 20,
+		.LineGap	= 1,
+		.TopMin		= 0,
+		.StepUs		= 100000,
+		.FadeUs		= 1000,
+		.HoldUs		= 5000,
+		.RisePx		= 0,
+		.Scroll		= true,
+		.ScrollUs	= 200000,
+	};
+
+	/* Six rows of ten glyphs in a box that shows five: a tall reply slides */
+	char body[55];
+	memset(body, 'A', sizeof(body) - 1);
+	body[sizeof(body) - 1] = '\0';
+
+	WeUi_Gfx_FontText_t text = {0};
+	CHECK(WeUi_Gfx_FontText_Show(&text, &box, NULL, body, 0), "a reply taller than the box");
+	CHECK(text.GlyphNum == 54, "every glyph is laid out: %u", text.GlyphNum);
+	CHECK(text.Scrolling, "the block is laid out as one column");
+	CHECK(text.ScrollMax == 30, "the slide that reaches the last row: %d", text.ScrollMax);
+	CHECK(text.Glyphs[0].Y == 8 && text.Glyphs[9].Y == 8 && text.Glyphs[10].Y == 14,
+		  "ten glyphs a row, the next row a step lower");
+
+	s16 x	= 0;
+	s16 y	= 0;
+	u8 alpha = 0;
+
+	WeUi_Gfx_FontText_Tick(&text, WEUI_GFX_FONT_TEXT_PACE_SPEECH, 500000);
+	CHECK(text.Scroll == 0, "the first row is still centred: %d", text.Scroll);
+	CHECK(FontText_Glyph(&text, 0, &x, &y, &alpha) && x == 0 && y == 8 && alpha == 255,
+		  "the first row sits at the centre: x %d, y %d, alpha %u", x, y, alpha);
+
+	/* The next row's first word starts the slide, from where the block stood */
+	WeUi_Gfx_FontText_Tick(&text, WEUI_GFX_FONT_TEXT_PACE_SPEECH, 1000000);
+	CHECK(text.Scroll == 0, "the slide has just begun: %d", text.Scroll);
+	CHECK(!FontText_Glyph(&text, 10, &x, &y, &alpha), "the row's first word has no ink yet");
+
+	WeUi_Gfx_FontText_Tick(&text, WEUI_GFX_FONT_TEXT_PACE_SPEECH, 1100000);
+	CHECK(text.Scroll == 3, "half of the smooth step: %d", text.Scroll);
+	CHECK(FontText_Glyph(&text, 0, &x, &y, &alpha) && alpha == 213,
+		  "the row leaving dims continuously: alpha %u", alpha);
+	CHECK(FontText_Glyph(&text, 10, &x, &y, &alpha) && alpha == 255,
+		  "the arriving row is whole: alpha %u", alpha);
+
+	WeUi_Gfx_FontText_Tick(&text, WEUI_GFX_FONT_TEXT_PACE_SPEECH, 1200000);
+	CHECK(text.Scroll == 6, "one row's step is done: %d", text.Scroll);
+	CHECK(FontText_Glyph(&text, 0, &x, &y, &alpha) && y == 2 && alpha == 170,
+		  "one step above the centre is 67%%: y %d, alpha %u", y, alpha);
+	CHECK(FontText_Glyph(&text, 10, &x, &y, &alpha) && y == 8 && alpha == 255,
+		  "the new row is centred: y %d, alpha %u", y, alpha);
+
+	WeUi_Gfx_FontText_Tick(&text, WEUI_GFX_FONT_TEXT_PACE_SPEECH, 2200000);
+	CHECK(text.Scroll == 12, "the second row's step is done: %d", text.Scroll);
+	CHECK(FontText_Glyph(&text, 0, &x, &y, &alpha) && alpha == 85,
+		  "two steps above the centre is 33%%: alpha %u", alpha);
+	CHECK(FontText_Glyph(&text, 10, &x, &y, &alpha) && alpha == 170,
+		  "one step above the centre is 67%%: alpha %u", alpha);
+
+	WeUi_Gfx_FontText_Tick(&text, WEUI_GFX_FONT_TEXT_PACE_SPEECH, 6200000);
+	CHECK(text.ClockUs == text.DoneUs, "the clock stops at the last glyph");
+	CHECK(text.Scroll == text.ScrollMax, "the last row reaches the centre: %d", text.Scroll);
+	CHECK(!FontText_Glyph(&text, 0, &x, &y, &alpha), "three steps above the centre is gone");
+	CHECK(!FontText_Glyph(&text, 20, &x, &y, &alpha), "and so is the row at the edge");
+	CHECK(FontText_Glyph(&text, 30, &x, &y, &alpha) && alpha == 85,
+		  "the row two steps above is at 33%%: alpha %u", alpha);
+	CHECK(FontText_Glyph(&text, 40, &x, &y, &alpha) && alpha == 170,
+		  "the row one step above is at 67%%: alpha %u", alpha);
+	CHECK(FontText_Glyph(&text, 50, &x, &y, &alpha) && y == 8 && alpha == 255,
+		  "the last row is centred: y %d, alpha %u", y, alpha);
+
+	/* A reply that fits keeps the chords of its rows and does not dim them by height */
+	WeUi_Gfx_FontText_t fit = {0};
+	CHECK(WeUi_Gfx_FontText_Show(&fit, &box, NULL, "AAAAAAAAAAAAAAAAAAAA", 0), "a reply that fits");
+	CHECK(!fit.Scrolling && fit.ScrollMax == 0, "nothing to slide");
+	WeUi_Gfx_FontText_Tick(&fit, WEUI_GFX_FONT_TEXT_PACE_SPEECH, 3000000);
+	CHECK(FontText_Glyph(&fit, 0, &x, &y, &alpha) && y == 4 && alpha == 255,
+		  "a short reply keeps its brightness: y %d, alpha %u", y, alpha);
+
+	/* Long and short rows take the same share at the same height: the fade is the row's place,
+	 * not its length */
+	const char* mixed = "AAAAAAAAAA\nAAA\nAAAAAAAAAA\nAAA\nAAAAAAAAAA\nAAA";
+	CHECK(WeUi_Gfx_FontText_Show(&text, &box, NULL, mixed, 0), "a reply with short rows");
+	WeUi_Gfx_FontText_Tick(&text, WEUI_GFX_FONT_TEXT_PACE_SPEECH, 1700000);
+	CHECK(FontText_Glyph(&text, 11, &x, &y, &alpha) && alpha == 170,
+		  "a short row one step above the centre is at 67%%: alpha %u", alpha);
+	WeUi_Gfx_FontText_Tick(&text, WEUI_GFX_FONT_TEXT_PACE_SPEECH, 2800000);
+	CHECK(FontText_Glyph(&text, 15, &x, &y, &alpha) && alpha == 170,
+		  "a long row one step above the centre is at 67%% too: alpha %u", alpha);
+
+	/* A hold keeps the slide where the reveal left it */
+	WeUi_Gfx_FontText_Tick(&text, WEUI_GFX_FONT_TEXT_PACE_HOLD, 2900000);
+	CHECK(text.Scroll == 18, "a held block keeps its place: %d", text.Scroll);
+
+	/* The block itself fades in, not only the words: half of the intro is half the alpha */
+	WeUi_Gfx_FontText_t fade = {0};
+	CHECK(WeUi_Gfx_FontText_Show(&fade, &box, NULL, "AAA", 0), "a reply that fades");
+	WeUi_Gfx_FontText_Tick(&fade, WEUI_GFX_FONT_TEXT_PACE_SPEECH, 120000);
+	const float half = WeUi_Gfx_FontText_DimShare(&fade);
+	CHECK(half > 0.4f && half < 0.6f, "half of the fade-in: %.2f", half);
+	CHECK(FontText_Glyph(&fade, 0, &x, &y, &alpha) && alpha > 0 && alpha < 255,
+		  "the block fades the glyph in: alpha %u", alpha);
+	WeUi_Gfx_FontText_Tick(&fade, WEUI_GFX_FONT_TEXT_PACE_SPEECH, 240000);
+	CHECK(FontText_Glyph(&fade, 0, &x, &y, &alpha) && alpha == 255,
+		  "the fade-in is done: alpha %u", alpha);
+
+	/* A known sound folds the reveal into its length: twice the own span, half the clock a tick */
+	WeUi_Gfx_FontText_t paced = {0};
+	CHECK(WeUi_Gfx_FontText_Show(&paced, &box, NULL, "AAA", 0), "a reply paced to its sound");
+	WeUi_Gfx_FontText_SetSpan(&paced, 606000);
+	WeUi_Gfx_FontText_Tick(&paced, WEUI_GFX_FONT_TEXT_PACE_SPEECH, 303000);
+	CHECK(paced.ClockUs < paced.DoneUs && paced.DoneWallUs == 0,
+		  "half the sound is half the reveal: clock %llu of %llu",
+		  (unsigned long long)paced.ClockUs, (unsigned long long)paced.DoneUs);
+	WeUi_Gfx_FontText_Tick(&paced, WEUI_GFX_FONT_TEXT_PACE_SPEECH, 606000);
+	CHECK(paced.ClockUs == paced.DoneUs && paced.DoneWallUs != 0,
+		  "the reveal ends with the sound: clock %llu", (unsigned long long)paced.ClockUs);
+
+	/* The voice still reading: Stay() holds the block past its own hold, and the hold that ends
+	 * it starts where the calls stop */
+	WeUi_Gfx_FontText_t kept = {0};
+	CHECK(WeUi_Gfx_FontText_Show(&kept, &box, NULL, "AAA", 0), "a kept reply");
+	WeUi_Gfx_FontText_Tick(&kept, WEUI_GFX_FONT_TEXT_PACE_SPEECH, 1000000);
+	CHECK(kept.DoneWallUs != 0 && !WeUi_Gfx_FontText_Expired(&kept), "the reveal is over");
+	WeUi_Gfx_FontText_Stay(&kept, 2000000);
+	WeUi_Gfx_FontText_Tick(&kept, WEUI_GFX_FONT_TEXT_PACE_HOLD, 2000000);
+	CHECK(!WeUi_Gfx_FontText_Expired(&kept), "the sound pushes the hold forward");
+	WeUi_Gfx_FontText_Tick(&kept, WEUI_GFX_FONT_TEXT_PACE_HOLD, 2004000);
+	CHECK(!WeUi_Gfx_FontText_Expired(&kept), "still inside the hold after the sound");
+	WeUi_Gfx_FontText_Tick(&kept, WEUI_GFX_FONT_TEXT_PACE_HOLD, 2006000);
+	CHECK(WeUi_Gfx_FontText_Expired(&kept), "the hold runs from the last sound");
+
+	/* The block fades out before it leaves: at half the outro it is half as bright */
+	WeUi_Gfx_FontTextBox_t longHold = box;
+	longHold.HoldUs					= 500000;
+	WeUi_Gfx_FontText_t going = {0};
+	CHECK(WeUi_Gfx_FontText_Show(&going, &longHold, NULL, "AAA", 0), "a reply that leaves");
+	WeUi_Gfx_FontText_Tick(&going, WEUI_GFX_FONT_TEXT_PACE_SPEECH, 1000000);
+	WeUi_Gfx_FontText_Tick(&going, WEUI_GFX_FONT_TEXT_PACE_HOLD, 1360000);
+	const float outShare = WeUi_Gfx_FontText_DimShare(&going);
+	CHECK(outShare > 0.4f && outShare < 0.6f, "half of the fade-out: %.2f", outShare);
+	CHECK(FontText_Glyph(&going, 0, &x, &y, &alpha) && alpha < 255,
+		  "the block fades the glyph out: alpha %u", alpha);
+	WeUi_Gfx_FontText_Tick(&going, WEUI_GFX_FONT_TEXT_PACE_HOLD, 1500000);
+	CHECK(WeUi_Gfx_FontText_DimShare(&going) == 0.0f && !FontText_Glyph(&going, 0, &x, &y, &alpha),
+		  "the block is gone at the end of the hold");
+
+	/* A body past the glyph buffer is marked, so the caller can say the tail was not laid out */
+	char huge[WEUI_GFX_FONT_TEXT_GLYPHS_MAX + 2];
+	memset(huge, 'A', sizeof(huge) - 1);
+	huge[sizeof(huge) - 1] = '\0';
+	WeUi_Gfx_FontText_t over = {0};
+	CHECK(WeUi_Gfx_FontText_Show(&over, &box, NULL, huge, 0), "a reply past the buffer");
+	CHECK(over.Truncated && over.GlyphNum == WEUI_GFX_FONT_TEXT_GLYPHS_MAX,
+		  "the tail is marked truncated: %u glyphs", over.GlyphNum);
+}
+
 static const Test_t Tests[] = {
 	{"rect_zero_size", Test_RectZeroSize},
 	{"rect_fill_keeps_input", Test_RectFillKeepsInput},
@@ -3005,6 +3204,7 @@ static const Test_t Tests[] = {
 #endif /* WEUI_DISPLAY_BANDS && WEUI_DISPLAY_FRAME_MEM */
 	{"font", Test_Font},
 	{"font_packed", Test_FontPacked},
+	{"font_text_scroll", Test_FontTextScroll},
 	{"dots", Test_Dots},
 };
 

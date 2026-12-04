@@ -131,7 +131,20 @@ u8 WeUi_Gfx_Font_Level(const WeUi_Gfx_Font_t* pcFont, const WeUi_Gfx_FontGlyph_t
 /** @brief True for CJK ideographs and kana where a line may break without a space */
 bool WeUi_Gfx_Font_IsCjk(u32 code);
 
-#define WEUI_GFX_FONT_TEXT_GLYPHS_MAX 512
+#ifndef WEUI_GFX_FONT_TEXT_GLYPHS_MAX
+#define WEUI_GFX_FONT_TEXT_GLYPHS_MAX 1024
+#endif
+
+/** @brief One row's slide when a tall reply scrolls: long enough to read as a move, short
+ *         enough that the next row is already in place when its first word has come up */
+#ifndef WEUI_GFX_FONT_TEXT_SCROLL_US
+#define WEUI_GFX_FONT_TEXT_SCROLL_US 200000u
+#endif
+
+/** @brief Rows above the centre fade out over this many line steps */
+#ifndef WEUI_GFX_FONT_TEXT_FADE_ROWS
+#define WEUI_GFX_FONT_TEXT_FADE_ROWS 3u
+#endif
 
 typedef enum {
 	WEUI_GFX_FONT_TEXT_SHAPE_RECT = 0,
@@ -158,6 +171,9 @@ typedef struct {
 	u64 HoldUs;
 	u8 RisePx;
 	bool WordReveal;
+	bool Scroll;  /**< a reply taller than the box slides a row at a time, the row being typed
+				   *   centred and the rows above fading out */
+	u32 ScrollUs; /**< one row's slide; 0 for WEUI_GFX_FONT_TEXT_SCROLL_US */
 } WeUi_Gfx_FontTextBox_t;
 
 typedef struct {
@@ -178,6 +194,12 @@ typedef struct {
 	u64 SpanUs;
 	u64 DoneUs;
 	u64 DoneWallUs;
+	u64 HoldWallUs; /**< the last Stay(): the sound the text goes with was still going then */
+	u64 TargetUs;	/**< the reveal finishes after this, 0 to keep its own pace */
+	s16 Scroll;		/**< pixels the block has slid up; 0 for a reply that fits */
+	s16 ScrollMax;	/**< the slide that brings the last row to the centre */
+	bool Scrolling; /**< this reply is laid out as one column and slides by a row at a time */
+	bool Truncated; /**< the body did not fit the glyph buffer; the tail was not laid out */
 	bool Active;
 } WeUi_Gfx_FontText_t;
 
@@ -192,6 +214,20 @@ bool WeUi_Gfx_FontText_Expired(const WeUi_Gfx_FontText_t* pcText);
 
 /** @brief Advance the reveal and outro clocks */
 void WeUi_Gfx_FontText_Tick(WeUi_Gfx_FontText_t* pText, WEUI_GFX_FONT_TEXT_PACE_t pace, u64 nowUs);
+
+/**
+ * @brief Pace the reveal to a known sound: the last word settles after spanUs, not after the
+ *        block's own 62 ms a character. The row slides keep their 200 ms on the wall clock.
+ *        Call after Show(), once the sound's length is known; 0 returns to the own pace
+ */
+void WeUi_Gfx_FontText_SetSpan(WeUi_Gfx_FontText_t* pText, u64 spanUs);
+
+/**
+ * @brief Keep the block up: what it goes with - the voice reading the same words - is still
+ *        going. The hold that ends the block starts at the last call of this rather than at the
+ *        end of the reveal, so a reply does not leave before the sound does
+ */
+void WeUi_Gfx_FontText_Stay(WeUi_Gfx_FontText_t* pText, u64 nowUs);
 
 /** @brief 0..1 share of how much the background scene should dim behind the text */
 float WeUi_Gfx_FontText_DimShare(const WeUi_Gfx_FontText_t* pcText);
