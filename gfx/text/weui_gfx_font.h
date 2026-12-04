@@ -171,8 +171,9 @@ typedef struct {
 	u64 HoldUs;
 	u8 RisePx;
 	bool WordReveal;
-	bool Scroll;  /**< a reply taller than the box slides a row at a time, the row being typed
-				   *   centred and the rows above fading out */
+	bool Scroll;  /**< the caller asks for one column and a row at a time: the first row is at
+				   *   the centre and the rows above fade. A reply that fits is laid out this
+				   *   way too; WeUi_Gfx_FontText_Fits() helps choose the chord layout instead */
 	u32 ScrollUs; /**< one row's slide; 0 for WEUI_GFX_FONT_TEXT_SCROLL_US */
 } WeUi_Gfx_FontTextBox_t;
 
@@ -206,6 +207,12 @@ typedef struct {
 /** @brief Lay out a title and body inside the box and reset the reveal clock */
 bool WeUi_Gfx_FontText_Show(WeUi_Gfx_FontText_t* pText, const WeUi_Gfx_FontTextBox_t* pcBox,
 							const char* pcTitle, const char* pcBody, u64 nowUs);
+
+/**
+ * @brief True when the body fits the box's chord layout without sliding. The caller chooses
+ *        between that layout and Scroll; this only measures, it does not choose
+ */
+bool WeUi_Gfx_FontText_Fits(const WeUi_Gfx_FontTextBox_t* pcBox, const char* pcBody);
 
 void WeUi_Gfx_FontText_Hide(WeUi_Gfx_FontText_t* pText);
 bool WeUi_Gfx_FontText_Active(const WeUi_Gfx_FontText_t* pcText);

@@ -442,6 +442,17 @@ static s16 WeUi_Gfx_FontText_BodyTop(const WeUi_Gfx_FontTextBox_t* pcBox,
 	return top;
 }
 
+bool WeUi_Gfx_FontText_Fits(const WeUi_Gfx_FontTextBox_t* pcBox, const char* pcBody) {
+	if (pcBox == NULL || pcBox->pcBodyFont == NULL || pcBody == NULL || pcBody[0] == '\0')
+		return false;
+
+	const s16 top	= WeUi_Gfx_FontText_BodyTop(pcBox, pcBox->pcBodyFont, pcBody);
+	const u16 lines = WeUi_Gfx_FontText_CountLines(pcBox, pcBox->pcBodyFont, pcBody, top, false);
+	const s16 block = (s16)(lines * pcBox->pcBodyFont->Line + (lines - 1) * pcBox->LineGap);
+	const s16 room	= (s16)(pcBox->Height - 2 * pcBox->TopMin);
+	return block <= room;
+}
+
 static u16 WeUi_Gfx_FontText_PlaceLine(WeUi_Gfx_FontText_t* pText, const WeUi_Gfx_Font_t* pcFont,
 									   const char* pcLine, const char* pcEnd, s16 y, u16 at,
 									   bool* pCut) {
@@ -493,15 +504,11 @@ bool WeUi_Gfx_FontText_Show(WeUi_Gfx_FontText_t* pText, const WeUi_Gfx_FontTextB
 	const WeUi_Gfx_Font_t* pcTitleFont =
 		pcBox->pcTitleFont ? pcBox->pcTitleFont : pcBox->pcBodyFont;
 
-	/* A reply that fits keeps the chords of the rows it sits on: only a taller one is wrapped
-	 * to one column and slid, so that its breaks do not change under the move */
-	s16 bodyTop		   = WeUi_Gfx_FontText_BodyTop(pcBox, pcBodyFont, pcBody);
-	const u16 fitLines = WeUi_Gfx_FontText_CountLines(pcBox, pcBodyFont, pcBody, bodyTop, false);
-	const s16 fitBlock = (s16)(fitLines * pcBodyFont->Line + (fitLines - 1) * pcBox->LineGap);
-	const s16 room	   = (s16)(pcBox->Height - 2 * pcBox->TopMin);
-	const bool scroll  = pcBox->Scroll && fitBlock > room;
-	if (scroll)
-		bodyTop = (s16)(pcBox->Height / 2 - pcBodyFont->Line / 2);
+	/* The caller chooses the layout: one column and a slide, or the chords of the rows. The
+	 * library only measures with Fits(), it does not decide which one a reply should use */
+	const bool scroll = pcBox->Scroll;
+	const s16 bodyTop = scroll ? (s16)(pcBox->Height / 2 - pcBodyFont->Line / 2)
+							   : WeUi_Gfx_FontText_BodyTop(pcBox, pcBodyFont, pcBody);
 
 	const s16 lineStep = (s16)(pcBodyFont->Line + pcBox->LineGap);
 	const s16 titleY   = (s16)(bodyTop - pcTitleFont->Line - pcBox->LineGap);

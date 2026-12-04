@@ -3043,13 +3043,30 @@ static void Test_FontTextScroll(void) {
 	CHECK(FontText_Glyph(&text, 50, &x, &y, &alpha) && y == 8 && alpha == 255,
 		  "the last row is centred: y %d, alpha %u", y, alpha);
 
-	/* A reply that fits keeps the chords of its rows and does not dim them by height */
-	WeUi_Gfx_FontText_t fit = {0};
-	CHECK(WeUi_Gfx_FontText_Show(&fit, &box, NULL, "AAAAAAAAAAAAAAAAAAAA", 0), "a reply that fits");
+	/* The caller chooses the layout; Fits() only tells whether the chords would hold it */
+	CHECK(WeUi_Gfx_FontText_Fits(&box, "AAAAAAAAAAAAAAAAAAAA"), "the short reply fits");
+	CHECK(!WeUi_Gfx_FontText_Fits(&box, body), "the tall reply does not fit");
+
+	WeUi_Gfx_FontTextBox_t chord = box;
+	chord.Scroll				 = false;
+	WeUi_Gfx_FontText_t fit		 = {0};
+	CHECK(WeUi_Gfx_FontText_Show(&fit, &chord, NULL, "AAAAAAAAAAAAAAAAAAAA", 0),
+		  "a reply that fits");
 	CHECK(!fit.Scrolling && fit.ScrollMax == 0, "nothing to slide");
 	WeUi_Gfx_FontText_Tick(&fit, WEUI_GFX_FONT_TEXT_PACE_SPEECH, 3000000);
 	CHECK(FontText_Glyph(&fit, 0, &x, &y, &alpha) && y == 4 && alpha == 255,
 		  "a short reply keeps its brightness: y %d, alpha %u", y, alpha);
+
+	/* Scroll is the caller's choice: the same short reply takes the teleprompter when asked */
+	WeUi_Gfx_FontText_t tele = {0};
+	CHECK(WeUi_Gfx_FontText_Show(&tele, &box, NULL, "AAAAAAAAAAAAAAAAAAAA", 0),
+		  "a short reply through the teleprompter");
+	CHECK(tele.Scrolling && tele.ScrollMax == 6, "two rows slide: %d", tele.ScrollMax);
+	CHECK(tele.Glyphs[0].Y == 8 && tele.Glyphs[10].Y == 14,
+		  "the first row is centred: y %d, next %d", tele.Glyphs[0].Y, tele.Glyphs[10].Y);
+	WeUi_Gfx_FontText_Tick(&tele, WEUI_GFX_FONT_TEXT_PACE_SPEECH, 1200000);
+	CHECK(tele.Scroll == 6 && FontText_Glyph(&tele, 10, &x, &y, &alpha) && y == 8,
+		  "the next row takes the centre: scroll %d, y %d", tele.Scroll, y);
 
 	/* Long and short rows take the same share at the same height: the fade is the row's place,
 	 * not its length */
