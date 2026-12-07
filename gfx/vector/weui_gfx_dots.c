@@ -781,45 +781,71 @@ WeUi_Gfx_PointF_t WeUi_Gfx_Dots_PathOrbit(const WeUi_Gfx_DotsFlight_t* pcFlight,
 	};
 }
 
-/* Where a ray from the source cell along gravity leaves the panel: the earth line */
+/* Where a ray from the cell along IMU gravity reaches the panel edge (the earth), with a
+ * natural multi-layered heap depth and lateral scatter so fallen dots pile up like sand */
 static WeUi_Gfx_PointF_t RebirthGround(const WeUi_Gfx_DotsFlight_t* pcFlight) {
 	const float columns = (float)pcFlight->Config->Columns;
 	const float rows	= (float)pcFlight->Config->Rows;
 	const float pitch	= (float)pcFlight->Config->Pitch;
 	float gx			= pcFlight->GravityX;
 	float gy			= pcFlight->GravityY;
-	if (fabsf(gx) + fabsf(gy) < 1e-3f) {
+	const float gLen	= sqrtf(gx * gx + gy * gy);
+	if (gLen > 1e-3f) {
+		gx /= gLen;
+		gy /= gLen;
+	} else {
 		gx = 0.0f;
 		gy = 1.0f;
 	}
 
+	const float tangentX = -gy;
+	const float tangentY = gx;
+
 	const float sx = pcFlight->SourceColumnShare;
 	const float sy = pcFlight->SourceRowShare;
 	float t		   = 1e9f;
-	if (gx > 0.0f)
+	if (gx > 1e-4f)
 		t = GET_MIN(t, (1.0f - sx) / gx);
-	else if (gx < 0.0f)
+	else if (gx < -1e-4f)
 		t = GET_MIN(t, -sx / gx);
-	if (gy > 0.0f)
+	if (gy > 1e-4f)
 		t = GET_MIN(t, (1.0f - sy) / gy);
-	else if (gy < 0.0f)
+	else if (gy < -1e-4f)
 		t = GET_MIN(t, -sy / gy);
 	if (!(t < 1e9f) || t < 0.0f)
 		t = 0.0f;
 
-	const float edge = (float)pcFlight->Config->Dot * 0.5f;
+	const u32 seed		  = (u32)pcFlight->SourceCell * 7919u + (u32)pcFlight->TargetCell * 104729u;
+	const float heapLayer = DotHash(seed);
+	const float sideRoll  = (DotHash(seed ^ 0x9e3779b9u) - 0.5f) * 2.0f;
+
+	const float edgeInset = (float)pcFlight->Config->Dot * 0.5f + heapLayer * 2.4f * pitch;
+	const float scatter	  = (pcFlight->Curl * 1.8f + sideRoll * 1.4f) * pitch;
+
 	return (WeUi_Gfx_PointF_t){
-		(float)pcFlight->From.X + t * gx * columns * pitch - gx * edge,
-		(float)pcFlight->From.Y + t * gy * rows * pitch - gy * edge,
+		(float)pcFlight->From.X + t * gx * columns * pitch - gx * edgeInset + tangentX * scatter,
+		(float)pcFlight->From.Y + t * gy * rows * pitch - gy * edgeInset + tangentY * scatter,
 	};
 }
 
 WeUi_Gfx_PointF_t WeUi_Gfx_Dots_PathRebirth(const WeUi_Gfx_DotsFlight_t* pcFlight,
 											const void* pcContext) {
 	(void)pcContext;
-	const float u				   = pcFlight->Progress;
-	const float fallEnd			   = 0.40f;
-	const float riseAt			   = 0.65f;
+	const float p	  = pcFlight->Progress;
+	const float pitch = (float)pcFlight->Config->Pitch;
+	float gx		  = pcFlight->GravityX;
+	float gy		  = pcFlight->GravityY;
+	const float gLen  = sqrtf(gx * gx + gy * gy);
+	if (gLen > 1e-3f) {
+		gx /= gLen;
+		gy /= gLen;
+	} else {
+		gx = 0.0f;
+		gy = 1.0f;
+	}
+	const float tangentX = -gy;
+	const float tangentY = gx;
+
 	const WeUi_Gfx_PointF_t ground = RebirthGround(pcFlight);
 	const WeUi_Gfx_PointF_t from   = {
 		(float)pcFlight->From.X,
@@ -830,30 +856,45 @@ WeUi_Gfx_PointF_t WeUi_Gfx_Dots_PathRebirth(const WeUi_Gfx_DotsFlight_t* pcFligh
 		(float)pcFlight->To.Y,
 	};
 
+	const u32 seed		  = (u32)pcFlight->SourceCell * 40503u + (u32)pcFlight->TargetCell * 31u;
+	const float jitter	  = DotHash(seed);
+	const float fallDelay = 0.10f * jitter;
+	const float fallSpan  = 0.32f;
+	const float riseStart = 0.56f + 0.12f * (1.0f - jitter);
+	const float riseSpan  = 1.0f - riseStart;
+
 	WeUi_Gfx_PointF_t pos;
-	const float pitch	 = (float)pcFlight->Config->Pitch;
-	const float tangentX = -pcFlight->GravityY;
-	const float tangentY = pcFlight->GravityX;
-	const float side	 = (pcFlight->Curl * 1.5f + pcFlight->Bulge - 1.0f) * pitch;
-	if (u < fallEnd) {
-		const float s	  = u / fallEnd;
-		const float a	  = s * s;
-		pos.X			  = from.X + (ground.X - from.X) * a;
-		pos.Y			  = from.Y + (ground.Y - from.Y) * a;
-		const float bulge = sinf(M_PIf * s) * side;
-		pos.X += tangentX * bulge;
-		pos.Y += tangentY * bulge;
-	} else if (u < riseAt) {
-		const float s	   = (u - fallEnd) / (riseAt - fallEnd);
-		pos				   = ground;
-		const float bounce = sinf(M_PIf * s) * pitch * 0.55f;
-		pos.X += pcFlight->GravityX * bounce;
-		pos.Y += pcFlight->GravityY * bounce;
+	if (p < fallDelay) {
+		const float shake = sinf(p / GET_MAX(0.01f, fallDelay) * (2.0f * M_PIf)) * 0.35f * pitch;
+		pos.X			  = from.X + tangentX * shake * pcFlight->Curl;
+		pos.Y			  = from.Y + tangentY * shake * pcFlight->Curl;
+	} else if (p < fallDelay + fallSpan) {
+		const float s = (p - fallDelay) / fallSpan;
+		float a;
+		if (s < 0.76f) {
+			const float k = s / 0.76f;
+			a			  = k * k;
+		} else {
+			const float k	   = (s - 0.76f) / 0.24f;
+			const float bounce = 4.0f * k * (1.0f - k) * (0.14f + 0.08f * pcFlight->Bulge);
+			a				   = 1.0f - bounce;
+		}
+		const float sideArc = sinf(M_PIf * s) * pcFlight->Curl * 1.4f * pitch;
+		pos.X				= from.X + (ground.X - from.X) * a + tangentX * sideArc;
+		pos.Y				= from.Y + (ground.Y - from.Y) * a + tangentY * sideArc;
+	} else if (p < riseStart) {
+		const float s =
+			(p - (fallDelay + fallSpan)) / GET_MAX(0.01f, riseStart - (fallDelay + fallSpan));
+		const float settle = sinf(M_PIf * s) * 0.28f * pitch * pcFlight->Curl;
+		pos.X			   = ground.X + tangentX * settle;
+		pos.Y			   = ground.Y + tangentY * settle;
 	} else {
-		const float r = (u - riseAt) / (1.0f - riseAt);
-		const float s = r * r * (3.0f - 2.0f * r);
-		pos.X		  = ground.X + (to.X - ground.X) * s;
-		pos.Y		  = ground.Y + (to.Y - ground.Y) * s;
+		const float r	 = Clamp01((p - riseStart) / GET_MAX(0.01f, riseSpan));
+		const float tail = 1.0f - r;
+		const float s	 = 1.0f - tail * tail * tail * (1.0f + 1.5f * r);
+		const float arc	 = sinf(M_PIf * s) * pcFlight->Curl * (2.2f * pitch * pcFlight->Bulge);
+		pos.X			 = ground.X + (to.X - ground.X) * s + tangentX * arc;
+		pos.Y			 = ground.Y + (to.Y - ground.Y) * s + tangentY * arc;
 	}
 
 	const float e	 = pcFlight->Phase;
@@ -1178,7 +1219,10 @@ RET_STATE_t WeUi_Gfx_Dots_MorphFrameWith(WeUi_Gfx_Dots_t* pDots, WeUi_Gfx_DotsMo
 	pMorph->Previous = (WeUi_Gfx_ClipRect_t){0};
 	const bool be	 = pcTarget->Format == WEUI_GFX_TARGET_RGB565_BE;
 
-	if (progress == 255 && !(pcMotion && pcMotion->Field)) {
+	const bool fieldDisplacing =
+		pcMotion && pcMotion->Field &&
+		(pcMotion->Field->SpringActive || pcMotion->Field->ShakeLife > 0.0f);
+	if (progress == 255 && !fieldDisplacing) {
 		for (u16 cell = 0; cell < pDots->CellsNum; cell++) {
 			const u8 level	   = TrailLevel(&pMorph->TargetTrail, cell);
 			pDots->Drawn[cell] = level;
@@ -1238,10 +1282,10 @@ RET_STATE_t WeUi_Gfx_Dots_MorphFrameWith(WeUi_Gfx_Dots_t* pDots, WeUi_Gfx_DotsMo
 		const u8 dstLvlRaw	 = TrailLevel(&pMorph->TargetTrail, targetCell);
 		const bool rebirth	 = pcMotion && pcMotion->Rebirth;
 		/* Never copy source brightness or colour into an unlit pcTarget cell: if dstLvlRaw is 0
-		 * or this is a merging extra dot, it must fade to 0 at landing so no old colour remains.
-		 * A rebirth keeps the old dots alive while they fall, even split ones. */
-		const u8 sourceLevel = (isSplit && !rebirth) ? 0 : srcLvlRaw;
-		const u8 targetLevel = (isMerge && !rebirth) ? 0 : dstLvlRaw;
+		 * or this is a merging extra dot, it must fade to 0; during rebirth, extra source dots
+		 * fade out and new split dots spawn while the pile recolours on the ground */
+		const u8 sourceLevel = isSplit ? 0 : srcLvlRaw;
+		const u8 targetLevel = isMerge ? 0 : dstLvlRaw;
 
 		const u16 sourceColour = srcLvlRaw ? pMorph->SourceTrail.Colour[sourceCell]
 										   : pMorph->TargetTrail.Colour[targetCell];
@@ -1257,24 +1301,16 @@ RET_STATE_t WeUi_Gfx_Dots_MorphFrameWith(WeUi_Gfx_Dots_t* pDots, WeUi_Gfx_DotsMo
 		const float e	  = u < 0.5f ? 16.0f * u2 * u2 * u : 1.0f - 16.0f * t2 * t2 * tail;
 		const float pulse = sinf(M_PIf * e);
 
-		const float baseT	  = (pcMotion && pcMotion->Rebirth)
-									? Clamp01(((float)progress / 255.0f - 0.65f) / 0.35f)
-									: e;
-		const float baseLevel = (float)sourceLevel + (float)(targetLevel - sourceLevel) * baseT;
-		const float boosted	  = baseLevel * (1.0f + 0.25f * pulse);
-		const u8 level		  = (u8)GET_MIN((float)WEUI_GFX_DOTS_LEVEL_MAX, boosted + 0.5f);
+		const float groundShift = Clamp01(((float)progress / 255.0f - 0.38f) / 0.22f);
+		const float baseT		= rebirth ? groundShift : e;
+		const float baseLevel	= (float)sourceLevel + (float)(targetLevel - sourceLevel) * baseT;
+		const float boosted		= baseLevel * (1.0f + 0.25f * pulse);
+		const u8 level			= (u8)GET_MIN((float)WEUI_GFX_DOTS_LEVEL_MAX, boosted + 0.5f);
 		if (!level)
 			continue;
 
 		const u8 mix =
-			!srcLvlRaw
-				? 255
-				: (!dstLvlRaw
-					   ? 0
-					   : (u8)(255.0f * ((pcMotion && pcMotion->Rebirth)
-											? Clamp01(((float)progress / 255.0f - 0.40f) / 0.25f)
-											: e) +
-							  0.5f));
+			!srcLvlRaw ? 255 : (!dstLvlRaw ? 0 : (u8)(255.0f * (rebirth ? groundShift : e) + 0.5f));
 		const WeUi_Gfx_Point_t from = CellCentre(pDots, sourceCell);
 		const WeUi_Gfx_Point_t to	= CellCentre(pDots, targetCell);
 		WeUi_Gfx_PointF_t pos		= {
@@ -1282,7 +1318,7 @@ RET_STATE_t WeUi_Gfx_Dots_MorphFrameWith(WeUi_Gfx_Dots_t* pDots, WeUi_Gfx_DotsMo
 			(float)from.Y + (float)(to.Y - from.Y) * e,
 		};
 
-		if (e > 0.0f && e < 1.0f) {
+		if (rebirth ? (progress > 0 && progress < 255) : (e > 0.0f && e < 1.0f)) {
 			const WeUi_Gfx_DotsFlight_t flight = {
 				.From		= from,
 				.To			= to,
