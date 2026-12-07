@@ -803,16 +803,34 @@ static WeUi_Gfx_PointF_t RebirthGround(const WeUi_Gfx_DotsFlight_t* pcFlight) {
 
 	const float sx = pcFlight->SourceColumnShare;
 	const float sy = pcFlight->SourceRowShare;
-	float t		   = 1e9f;
-	if (gx > 1e-4f)
-		t = GET_MIN(t, (1.0f - sx) / gx);
-	else if (gx < -1e-4f)
-		t = GET_MIN(t, -sx / gx);
-	if (gy > 1e-4f)
-		t = GET_MIN(t, (1.0f - sy) / gy);
-	else if (gy < -1e-4f)
-		t = GET_MIN(t, -sy / gy);
-	if (!(t < 1e9f) || t < 0.0f)
+	/* The display is a circle: the earth is where the gravity ray leaves it, not the square grid */
+	const float centreX = (float)pcFlight->From.X + (0.5f - sx) * columns * pitch;
+	const float centreY = (float)pcFlight->From.Y + (0.5f - sy) * rows * pitch;
+	const float radius	= 0.5f * fminf(columns, rows) * pitch;
+	const float px		= (float)pcFlight->From.X - centreX;
+	const float py		= (float)pcFlight->From.Y - centreY;
+	const float along	= px * gx + py * gy;
+	const float disc	= along * along - (px * px + py * py - radius * radius);
+
+	float t = 0.0f;
+	if (disc > 0.0f) {
+		t = -along + sqrtf(disc);
+	} else {
+		/* A corner cell can sit outside the circle: fall back to the square's edge */
+		t = 1e9f;
+		if (gx > 1e-4f)
+			t = GET_MIN(t, (1.0f - sx) / gx);
+		else if (gx < -1e-4f)
+			t = GET_MIN(t, -sx / gx);
+		if (gy > 1e-4f)
+			t = GET_MIN(t, (1.0f - sy) / gy);
+		else if (gy < -1e-4f)
+			t = GET_MIN(t, -sy / gy);
+		if (!(t < 1e9f) || t < 0.0f)
+			t = 0.0f;
+		t *= pitch;
+	}
+	if (!(t > 0.0f))
 		t = 0.0f;
 
 	const u32 seed		  = (u32)pcFlight->SourceCell * 7919u + (u32)pcFlight->TargetCell * 104729u;
@@ -823,8 +841,8 @@ static WeUi_Gfx_PointF_t RebirthGround(const WeUi_Gfx_DotsFlight_t* pcFlight) {
 	const float scatter	  = (pcFlight->Curl * 1.8f + sideRoll * 1.4f) * pitch;
 
 	return (WeUi_Gfx_PointF_t){
-		(float)pcFlight->From.X + t * gx * columns * pitch - gx * edgeInset + tangentX * scatter,
-		(float)pcFlight->From.Y + t * gy * rows * pitch - gy * edgeInset + tangentY * scatter,
+		(float)pcFlight->From.X + t * gx - gx * edgeInset + tangentX * scatter,
+		(float)pcFlight->From.Y + t * gy - gy * edgeInset + tangentY * scatter,
 	};
 }
 
