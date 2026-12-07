@@ -39,8 +39,8 @@ a row, into the `renderIncoming` it is handed:
 #define DISSOLVE_MS 400
 
 static void Dissolve(VoidFunc_t renderIncoming) {
-	WeUi_Gfx_Effect_Dissolve(renderIncoming,
-							 WeUi_Gfx_Effect_Frames(DISSOLVE_MS, WEUI_GFX_FPS_CTRL_DEF_RENDER_FREQ));
+    WeUi_Gfx_Effect_Dissolve(renderIncoming,
+                             WeUi_Gfx_Effect_Frames(DISSOLVE_MS, WEUI_GFX_FPS_CTRL_DEF_RENDER_FREQ));
 }
 ```
 
@@ -100,6 +100,12 @@ slows every transition down for a closer look.
 | `Rotate` | A card turned on its vertical axis: the old side narrows to an edge, the new opens out | A flip, not a turn in the plane - on a wide panel a turned picture would leave its corners bare |
 | `Pixelate` | The old picture breaks into coarse blocks, the new one sharpens out of them | Coarsest block is a share of the panel height |
 
+### Particles - the picture flies
+
+| Effect | Looks like | Worth knowing |
+| --- | --- | --- |
+| `Morph` | The old picture breaks into its ink, and every point flies to its place in the new one | The caller owns the pair array and sets its capacity; a rectangle or the whole panel, a colour left out as background |
+
 ## Writing one
 
 A transition is a row compose handed to `WeUi_Gfx_Effect_RunRows`: it writes one row of the
@@ -122,3 +128,17 @@ A solo effect is a paint callback handed to `WeUi_Gfx_Effect_RunSolo`.
 
 A new effect gets a file pair of its own, a line in `weui_gfx_effects.h`, a row here, a step in
 the transitions demo and a line in the tests' `Test_TransitionsInBands`.
+
+## Particle morph
+
+`WeUi_Gfx_Effect_Morph(incoming, frames, area, scratch, capacity)` samples the outgoing and first incoming picture in scan order, excluding one background colour. Pass a rectangle to morph a widget or NULL for the whole display against black. Set `ParticleSize` to the side of each square in pixels (zero defaults to one). Squares are clipped to the area. Intermediate frames clear the rectangle to the selected colour and paint moving points. The surrounding scene stays live and the final frame uses the incoming scene at full resolution.
+
+The caller supplies an array of `WeUi_Gfx_MorphPair_t`. Its length bounds the particle count and memory cost. Smaller shapes can contribute the same pixel to several pairs. Use `WeUi_Gfx_Morph_Draw(pairs, count, progress)` with hand-paired points for meaningful matches such as two eyes. Restore the layer background before each draw. Run `make -C tests T=morph` for the local timer and full-screen examples.
+
+LED grids use `WeUi_Gfx_Dots_MorphStart(morph, dots, grid)` to capture the displayed lights and initial target. Call `WeUi_Gfx_Dots_MorphUpdate` each animation frame with the current source and destination grids and elapsed seconds. Each endpoint keeps the ordinary LED renderer’s fading trail. NULL retains that endpoint. The start pairs every displayed light with a target through rank matching, so the whole silhouette flies; `WeUi_Gfx_DotsMotion_t.Spread` sets how wide the paths swing. A target light lit after the start fades in without a flight. Render over the previously shown picture and include the final progress of 255 before returning to ordinary grid rendering.
+
+`WeUi_Gfx_Dots_MorphFrameWith` accepts a path callback and caller-owned context. The callback receives the live endpoints, local eased phase, overall progress and the target cell’s place in the grid. Its return value is a panel-pixel offset from the linear interpolation. Direct, Arc, Wave and Orbit are supplied. `WeUi_Gfx_DotsMotion_t.Stagger` spreads the starts across the first share of the progress; zero starts every light at once. Without a motion configuration the renderer uses Arc and no stagger.
+
+A zero-initialized `WeUi_Gfx_DotsField_t` accepts shake impulses and touch segments in panel coordinates. Advance its clock against the grid it acts on (`WeUi_Gfx_Dots_FieldStep(field, dots, dt)`), render while active and render once more after it settles. A field can overlay any path or a single live grid: update the destination and use progress 255 to displace its current lights. The caller owns gesture recognition, time and both scene lifetimes.
+
+A shake breaks up the live picture, gathers the lights around a travelling curved line and releases them to the live grid over 3.8 seconds. Each completed shake advances the seed used for the next flight.

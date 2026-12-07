@@ -37,6 +37,9 @@
 #include "weui_gfx_effect_flash.h"
 #include "weui_gfx_effect_interlace.h"
 #include "weui_gfx_effect_melt.h"
+#if WEUI_USE_COMPONENT__MORPH
+#include "weui_gfx_effect_morph.h"
+#endif
 #include "weui_gfx_effect_perlin.h"
 #include "weui_gfx_effect_pixelate.h"
 #include "weui_gfx_effect_plasma.h"

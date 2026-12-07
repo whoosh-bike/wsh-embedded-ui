@@ -81,7 +81,7 @@ static_assert(WEUI_GFX_SCENE_MASKS_CACHED > WEUI_GFX_SCENE_ITEM_MASKS,
 typedef enum {
 	WEUI_GFX_SCENE_FILL = 0,
 	WEUI_GFX_SCENE_SOFT,
-	WEUI_GFX_SCENE_MASK, /**< never drawn: cuts the items it is attached to */
+	WEUI_GFX_SCENE_MASK,  /**< never drawn: cuts the items it is attached to */
 	WEUI_GFX_SCENE_GLYPH, /**< a baked mask, blitted: text over any picture */
 } WEUI_GFX_SCENE_ITEM_t;
 
@@ -92,7 +92,7 @@ typedef struct {
 	WeUi_Gfx_PtPos_t X, Y; /* the pen and the line's top */
 	WeUi_Gfx_Color_t Colour;
 	u8 Alpha;
-	bool Turned;		   /* turned about Cx,Cy by the angle whose cosine and sine follow */
+	bool Turned; /* turned about Cx,Cy by the angle whose cosine and sine follow */
 	float Cx, Cy, Cos, Sin;
 } WeUi_Gfx_SceneGlyph_t;
 
@@ -104,9 +104,9 @@ typedef struct {
 typedef struct {
 	WEUI_GFX_SCENE_ITEM_t Kind;
 	union {
-		WeUi_Gfx_Paint_t Paint;		   /**< FILL: its pointers are the scene's at Draw() */
-		WeUi_Gfx_Soft_t Soft;		   /**< SOFT: likewise */
-		WeUi_Gfx_SceneGlyph_t Glyph;   /**< GLYPH: the font it comes from is the caller's */
+		WeUi_Gfx_Paint_t Paint;		 /**< FILL: its pointers are the scene's at Draw() */
+		WeUi_Gfx_Soft_t Soft;		 /**< SOFT: likewise */
+		WeUi_Gfx_SceneGlyph_t Glyph; /**< GLYPH: the font it comes from is the caller's */
 	};
 	WeUi_Gfx_Affine_t Xf; /**< the paint's or the soft spot's transform, copied */
 	bool HasXf;

@@ -238,11 +238,11 @@ RET_STATE_t WeUi_Gfx_Scene_Glyph(WeUi_Gfx_Scene_t* pScene, const WeUi_Gfx_Font_t
 	const s16 left = (s16)(x + pcGlyph->Ox * scale);
 	const s16 top  = (s16)(y + pcGlyph->Oy * scale);
 	pItem->Bounds  = (WeUi_Gfx_ClipRect_t){
-		 .X0 = left,
-		 .Y0 = top,
-		 .X1 = (WeUi_Gfx_PtPos_t)(left + pcGlyph->W * scale),
-		 .Y1 = (WeUi_Gfx_PtPos_t)(top + pcGlyph->H * scale),
-	 };
+		.X0 = left,
+		.Y0 = top,
+		.X1 = (WeUi_Gfx_PtPos_t)(left + pcGlyph->W * scale),
+		.Y1 = (WeUi_Gfx_PtPos_t)(top + pcGlyph->H * scale),
+	};
 	return RET_STATE_SUCCESS;
 }
 
@@ -252,26 +252,26 @@ RET_STATE_t WeUi_Gfx_Scene_GlyphTurned(WeUi_Gfx_Scene_t* pScene, const WeUi_Gfx_
 									   float cos, float sin) {
 	RETURN_IF_UNSUCCESS(WeUi_Gfx_Scene_Glyph(pScene, pcFont, pcGlyph, 0, 0, colour, alpha));
 	WeUi_Gfx_SceneItem_t* pItem = &pScene->Items[pScene->ItemsNum - 1];
-	pItem->Glyph.X				 = x;
-	pItem->Glyph.Y				 = y;
-	pItem->Glyph.Turned			 = true;
-	pItem->Glyph.Cx				 = cx;
-	pItem->Glyph.Cy				 = cy;
-	pItem->Glyph.Cos			 = cos;
-	pItem->Glyph.Sin			 = sin;
+	pItem->Glyph.X				= x;
+	pItem->Glyph.Y				= y;
+	pItem->Glyph.Turned			= true;
+	pItem->Glyph.Cx				= cx;
+	pItem->Glyph.Cy				= cy;
+	pItem->Glyph.Cos			= cos;
+	pItem->Glyph.Sin			= sin;
 
 	/* The turned box: its corners about the centre */
 	const float scale = (float)(pcFont->Scale ? pcFont->Scale : 1);
-	const float left  = x + (float)pcGlyph->Ox * scale, top = y + (float)pcGlyph->Oy * scale;
-	const float w	  = (float)pcGlyph->W * scale, h = (float)pcGlyph->H * scale;
+	const float left = x + (float)pcGlyph->Ox * scale, top = y + (float)pcGlyph->Oy * scale;
+	const float w = (float)pcGlyph->W * scale, h = (float)pcGlyph->H * scale;
 	float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
 	const float xs[4] = {left, left + w, left + w, left};
 	const float ys[4] = {top, top, top + h, top + h};
 	for (u32 i = 0; i < 4; i++) {
 		const float dx = xs[i] - cx, dy = ys[i] - cy;
 		const float rx = cx + dx * cos - dy * sin, ry = cy + dx * sin + dy * cos;
-		x0			   = GET_MIN(x0, rx), x1 = GET_MAX(x1, rx);
-		y0			   = GET_MIN(y0, ry), y1 = GET_MAX(y1, ry);
+		x0 = GET_MIN(x0, rx), x1 = GET_MAX(x1, rx);
+		y0 = GET_MIN(y0, ry), y1 = GET_MAX(y1, ry);
 	}
 	pItem->Bounds = (WeUi_Gfx_ClipRect_t){
 		.X0 = (WeUi_Gfx_PtPos_t)floorf(x0),
@@ -567,9 +567,8 @@ static RET_STATE_t WeUi_Gfx_Scene_DrawItem(const WeUi_Gfx_Scene_t* pcScene,
 			if (!WeUi_Gfx_Adapter_FrameMem(WEUI_GFX_FRAME_DRAWING, &mem))
 				return RET_STATE_ERR_PARAM;
 			bandTarget = (WeUi_Gfx_Target_t){
-				.Format =
-					mem.Px == WEUI_GFX_FRAME_PX_RGB565 ? WEUI_GFX_TARGET_RGB565
-													   : WEUI_GFX_TARGET_RGB565_BE,
+				.Format = mem.Px == WEUI_GFX_FRAME_PX_RGB565 ? WEUI_GFX_TARGET_RGB565
+															 : WEUI_GFX_TARGET_RGB565_BE,
 				.pBuf	= (u16*)mem.pBuf + (u32)pcBand->Y0 * mem.Stride + (u32)pcBand->X0,
 				.Stride = mem.Stride,
 				.Rect	= *pcBand,
@@ -578,8 +577,8 @@ static RET_STATE_t WeUi_Gfx_Scene_DrawItem(const WeUi_Gfx_Scene_t* pcScene,
 		if (pcGlyph->Turned)
 			return WeUi_Gfx_Font_DrawTurned(pcGlyph->pcFont, pcGlyph->pcGlyph, &bandTarget,
 											(float)pcGlyph->X, (float)pcGlyph->Y, pcGlyph->Colour,
-											pcGlyph->Alpha, pcGlyph->Cx, pcGlyph->Cy,
-											pcGlyph->Cos, pcGlyph->Sin);
+											pcGlyph->Alpha, pcGlyph->Cx, pcGlyph->Cy, pcGlyph->Cos,
+											pcGlyph->Sin);
 		return WeUi_Gfx_Font_Draw(pcGlyph->pcFont, pcGlyph->pcGlyph, &bandTarget, pcGlyph->X,
 								  pcGlyph->Y, pcGlyph->Colour, pcGlyph->Alpha, false);
 #else

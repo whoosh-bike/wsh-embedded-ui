@@ -73,7 +73,7 @@ RET_STATE_t WeUi_Gfx_Effect_RunRows(WeUi_Gfx_Effect_RowCb_t row, WeUi_Gfx_Effect
 
 /** Copy one old/new source pixel into the current row; out-of-frame sources are blank.
  * Call only from a RunRows callback. New sources must obey RunRows in-place constraints. */
-void WeUi_Gfx_Effect_RowSample(const WeUi_Gfx_Effect_Ctx_t* ctx, s16 x, s16 sx, s16 sy, bool old);
+void WeUi_Gfx_Effect_RowSample(const WeUi_Gfx_Effect_Ctx_t* pcCtx, s16 x, s16 sx, s16 sy, bool old);
 
 #if WEUI_DISPLAY_BANDS && WEUI_DISPLAY_FRAME_MEM
 /**

@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-07
+
+- `WEUI_USE_COMPONENT__MORPH` turns the LED lights' flight and field and the particle transition off together; it requires `WEUI_USE_COMPONENT__DOTS`, since a morph has no separate picture to fly
+- A cell's trail is held as 16-bit heat, so a slow decay no longer truncates to one step a frame and cuts a long trail to a few seconds; `WeUi_Gfx_Dots_TrailDecay` turns a lifetime in seconds into the pass's decay
+- LED lights pair by rank matching only: the old reach cap is gone, and `Motion.Spread` sets how wide the flight swings
+- A dots morph now keeps the target's fading trail, and its final frame stamps every target cell at its centre with the dot state ready for the ordinary frame pass
+- `WeUi_Gfx_Dots_FieldStep` takes the grid's geometry, advances in 20 ms sub-steps and applies touch and rim forces there, so a large `dt` settles and `MorphFrameWith` only reads the field
+
+## 2026-12-06
+
+- Cloud matching and live morph updates keep their cell lists in the morph object instead of 16–32 KB stack frames, so a dots morph no longer overflows a small caller stack
+
+## 2026-12-05
+
+- LED morphs pair each light with the nearest free target cell, with a reach past which a light fades in place, and the start wave’s share is the caller’s; live endpoints, pluggable flight paths and transient shake and touch displacement came with the same change
+
+## 2026-12-04
+
+- Prototype particle morphs for regions and full scenes with caller-owned point pairs and host examples
+
 ## 0.1.0 - 2026-11-17
 
 First public snapshot, with a fresh history.

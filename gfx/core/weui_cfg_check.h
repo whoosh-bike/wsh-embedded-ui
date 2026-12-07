@@ -135,6 +135,16 @@
 #define WEUI_USE_COMPONENT__DOTS 0
 #endif
 
+/** @brief Morphing: the LED dots' flight and field, and the particle transition. Needs the dot
+ *         panel - the morph has no separate picture to fly */
+#ifndef WEUI_USE_COMPONENT__MORPH
+#define WEUI_USE_COMPONENT__MORPH 0
+#endif
+
+#if WEUI_USE_COMPONENT__MORPH && !WEUI_USE_COMPONENT__DOTS
+#error "weui_cfg.h: WEUI_USE_COMPONENT__MORPH requires WEUI_USE_COMPONENT__DOTS"
+#endif
+
 /** @brief The baked font (weui_gfx_font): trimmed 4-bit glyph masks from a host tool. Off
  *         unless a product shows text of its own */
 #ifndef WEUI_USE_COMPONENT__FONT

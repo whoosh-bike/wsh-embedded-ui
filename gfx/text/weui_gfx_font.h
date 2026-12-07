@@ -106,8 +106,7 @@ u32 WeUi_Gfx_Font_Utf8(const char** ppText);
  * @param onBlack the target holds one colour and stays that colour behind the glyph
  * @return RET_STATE_ERR_PARAM for a format other than RGB565, otherwise SUCCESS
  */
-RET_STATE_t WeUi_Gfx_Font_Draw(const WeUi_Gfx_Font_t* pcFont,
-							   const WeUi_Gfx_FontGlyph_t* pcGlyph,
+RET_STATE_t WeUi_Gfx_Font_Draw(const WeUi_Gfx_Font_t* pcFont, const WeUi_Gfx_FontGlyph_t* pcGlyph,
 							   const WeUi_Gfx_Target_t* pcTarget, s16 x, s16 y,
 							   WeUi_Gfx_Color_t colour, u8 alpha, bool onBlack);
 

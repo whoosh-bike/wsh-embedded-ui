@@ -36,7 +36,7 @@ panel
 | `gfx/image/` | Image rendering and Floyd-Steinberg dithering |
 | `gfx/anima/` | Frame playback and compressed packets |
 | `gfx/widgets/` | QR code and wrapped/aligned text block |
-| `gfx/effects/` | Painters, solo effects, transitions |
+| `gfx/effects/` | Painters, solo effects, transitions and progress-driven particle morphs |
 | `gfx/scenemgr/` | Scene table, message ring, timeouts, overlay, transitions |
 | `gfx/sim/` | Game of Life |
 | `gfx/vector/` | Affine transforms, paths, antialiased raster, fills, masks, strokes, damage-tracked scenes |
@@ -49,6 +49,8 @@ panel
 Headers are included by basename; `weui.mk` puts every library folder on the include path.
 `gfx/core/` is the leaf: everything else may depend on it; it depends on the config and the
 base types only.
+
+The LED dots renderer accepts logical RGB565 grids from any scene. A caller-owned morph tracks two live endpoints, and an optional path and displacement field compose the lights into the drawing frame. See [particle morphs](../gfx/effects/EFFECTS.md#particle-morph).
 
 ## Render loop
 
@@ -249,7 +251,7 @@ panel size, the colour scheme and the platform bindings.
 | Display | `WEUI_DISPLAY_WIDTH`, `WEUI_DISPLAY_HEIGHT`, `WEUI_DISPLAY_COLOR` / `_GRAY`, `WEUI_DISPLAY_FLIP_X/Y` |
 | Display output | `WEUI_DISPLAY_BANDS` (0), `_BAND_FORMAT`, `_BAND_ALIGN` (1), `WEUI_DISPLAY_FRAME_MEM` (0) |
 | Memory placement | `WEUI_DATA_PLACEMENT`, `WEUI_IMAGES_OPS_DATA_PLACEMENT` |
-| Components | `WEUI_USE_COMPONENT__IMAGE`, `_IMAGE_DITHER`, `_IMAGE_COMPRESS`, `_WIDGET_QR`, `_VECTOR` |
+| Components | `WEUI_USE_COMPONENT__DOTS`, `_MORPH` (needs `_DOTS`), `_FONT`, `_DEMO`, `WEUI_USE_COMPONENT__IMAGE`, `_IMAGE_DITHER`, `_IMAGE_COMPRESS`, `_WIDGET_QR`, `_VECTOR` |
 | Asset storage | `WEUI_FS_USE_INT_STORAGE`, `_EXT_STORAGE`, `_FAT_SYNC`, `WEUI_FS_JSON_*` |
 | FPS | `WEUI_FPS_CTRL_MIN/DEF/MAX_RENDER_FREQ` (1 / 60 / 120) |
 | Scene manager | `WEUI_GFX_SCENEMGR_QUEUE_DEPTH` (8), `_INPUT_MAX_BYTES` (16), `_DAMAGE_RECTS` (8), `_PACE_FROM_FRAME_END` (0) |

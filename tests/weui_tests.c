@@ -446,6 +446,113 @@ static void Test_EffectFrames(void) {
 		  WeUi_Gfx_Effect_Frames(UINT32_MAX, 120));
 }
 
+static bool MorphLocal;
+static bool MorphTarget;
+static u32 MorphFrames;
+static u32 MorphReference[WEUI_DISPLAY_WIDTH * WEUI_DISPLAY_HEIGHT];
+static u32 MorphStart[WEUI_DISPLAY_WIDTH * WEUI_DISPLAY_HEIGHT];
+static bool MorphMoved;
+static WeUi_Gfx_MorphArea_t MorphArea;
+
+static void MorphPicture(void) {
+	const int w = WEUI_DISPLAY_WIDTH, h = WEUI_DISPLAY_HEIGHT;
+	WeUi_Gfx_Adapter_ClearDrawingFrame();
+	for (int y = 0; y < h; y++) {
+		for (int x = 0; x < w; x++) {
+			float u = (x - w * 0.5f) / h, v = (y - h * 0.5f) / h;
+			float radius = u * u + v * v;
+			bool ink;
+			if (MorphLocal) {
+				float oval = u * u * 2.6f + v * v;
+				ink = MorphTarget ? fabsf(v - (u < -0.07f ? u + 0.27f : 0.13f - u)) < 0.064f &&
+										u > -0.28f && u < 0.32f
+								  : oval < 0.13f && oval > 0.065f;
+			} else if (MorphTarget) {
+				float cut = (u - 0.15f) * (u - 0.15f) + (v + 0.1f) * (v + 0.1f);
+				ink		  = (radius < 0.13f && cut > 0.088f) ||
+							(x % 13 == 2 && y % 9 == 3 && radius > 0.23f);
+			} else {
+				ink = radius < 0.055f || (radius > 0.074f && radius < 0.15f &&
+										  (fabsf(u) < 0.035f || fabsf(v) < 0.035f ||
+										   fabsf(fabsf(u) - fabsf(v)) < 0.045f));
+			}
+
+			bool rim = MorphLocal && (x == 0 || y == 0 || x == w - 1 || y == h - 1);
+			if (ink || rim) {
+				WeUi_Gfx_ColorPoint_t pixel = {
+					{
+						x,
+						y,
+					},
+					rim			  ? Rgb(54, 75, 94)
+					: MorphTarget ? Rgb(83, 234, 189)
+								  : Rgb(255, 176, 77),
+				};
+				WeUi_Gfx_Adapter_SetPixel(&pixel);
+			}
+		}
+	}
+}
+
+static void MorphRecord(const u32* frame, u32 idx) {
+	char name[64];
+	snprintf(name, sizeof(name), "morph_%s_%03u", MorphLocal ? "local" : "screen", MorphFrames++);
+	SavePng(name, frame);
+	if (memcmp(frame, MorphStart, sizeof MorphStart) &&
+		memcmp(frame, MorphReference, sizeof MorphReference))
+		MorphMoved = true;
+
+	if (MorphLocal) {
+		bool stable = true;
+		for (int y = 0; y < WEUI_DISPLAY_HEIGHT; y++)
+			for (int x = 0; x < WEUI_DISPLAY_WIDTH; x++)
+				if (x < MorphArea.Origin.X || x >= MorphArea.Origin.X + MorphArea.Width ||
+					y < MorphArea.Origin.Y || y >= MorphArea.Origin.Y + MorphArea.Height)
+					stable &= frame[y * WEUI_DISPLAY_WIDTH + x] ==
+							  MorphReference[y * WEUI_DISPLAY_WIDTH + x];
+		CHECK(stable, "local morph changed surrounding pixels");
+	}
+}
+
+static void Test_Morph(void) {
+	static WeUi_Gfx_MorphPair_t scratch[256];
+	for (int mode = 0; mode < 2; mode++) {
+		Sim_Setup();
+		MorphLocal = mode;
+		MorphArea  = (WeUi_Gfx_MorphArea_t){
+			.ParticleSize = 5,
+			.Origin =
+				{
+					1,
+					1,
+				},
+			.Width	= WEUI_DISPLAY_WIDTH - 2,
+			.Height = WEUI_DISPLAY_HEIGHT - 2,
+		};
+		MorphTarget = true;
+		MorphPicture();
+		WeUi_Gfx_Adapter_DrawFrame();
+		memcpy(MorphReference, Shown(), sizeof MorphReference);
+
+		MorphTarget = false;
+		MorphPicture();
+		WeUi_Gfx_Adapter_DrawFrame();
+		memcpy(MorphStart, Shown(), sizeof MorphStart);
+		MorphFrames = 0;
+		MorphMoved	= false;
+		MorphRecord(Shown(), 0);
+		DisplaySim_SetFrameHook(MorphRecord);
+		MorphTarget		   = true;
+		RET_STATE_t result = WeUi_Gfx_Effect_Morph(MorphPicture, 32, MorphLocal ? &MorphArea : NULL,
+												   scratch, NUM_ELEMENTS(scratch));
+		DisplaySim_SetFrameHook(NULL);
+		CHECK(result == RET_STATE_SUCCESS && MorphFrames == 33, "morph did not play");
+		CHECK(MorphMoved, "no intermediate picture");
+		CHECK(!memcmp(Shown(), MorphReference, sizeof MorphReference),
+			  "morph did not land exactly");
+	}
+}
+
 static void Test_PushLandsExactly(void) {
 	static const WEUI_GFX_EFFECT_SLIDE_t slides[] = {
 		WEUI_GFX_EFFECT_SLIDE_RIGHT, WEUI_GFX_EFFECT_SLIDE_LEFT, WEUI_GFX_EFFECT_SLIDE_DOWN,
@@ -2566,6 +2673,11 @@ static RET_STATE_t BandsRain(void) {
 static RET_STATE_t BandsMelt(void) {
 	return WeUi_Gfx_Effect_Melt(Render_BandsNew, TEST_BANDS_FRAMES, TEST_BANDS_COLUMN_PX);
 }
+static WeUi_Gfx_MorphPair_t BandsMorphPairs[256];
+static RET_STATE_t BandsMorph(void) {
+	return WeUi_Gfx_Effect_Morph(Render_BandsNew, TEST_BANDS_FRAMES, NULL, BandsMorphPairs,
+								 NUM_ELEMENTS(BandsMorphPairs));
+}
 static RET_STATE_t BandsZoom(void) {
 	return WeUi_Gfx_Effect_Zoom(Render_BandsNew, TEST_BANDS_FRAMES);
 }
@@ -2610,8 +2722,9 @@ static void Test_TransitionsInBands(void) {
 		{"blinds", BandsBlinds, 1},		{"blocks", BandsBlocks, 1},
 		{"reload", BandsReload, 1},		{"wave", BandsWave, 1},
 		{"rain", BandsRain, 1},			{"melt", BandsMelt, 1},
-		{"zoom", BandsZoom, 1},			{"rotate", BandsRotate, 1},
-		{"pixelate", BandsPixelate, 1}, {"row_sample", BandsSample, 1},
+		{"morph", BandsMorph, 1},		{"zoom", BandsZoom, 1},
+		{"rotate", BandsRotate, 1},		{"pixelate", BandsPixelate, 1},
+		{"row_sample", BandsSample, 1},
 	};
 	u64 inPlace[TEST_BANDS_FRAMES], inBands[TEST_BANDS_FRAMES];
 
@@ -2630,6 +2743,14 @@ static void Test_TransitionsInBands(void) {
 	}
 }
 #endif /* WEUI_DISPLAY_BANDS && WEUI_DISPLAY_FRAME_MEM */
+
+static WeUi_Gfx_PointF_t TestDotsPath(const WeUi_Gfx_DotsFlight_t* flight, const void* context) {
+	const float* height = context;
+	return (WeUi_Gfx_PointF_t){
+		0,
+		*height * 4 * flight->Phase * (1 - flight->Phase),
+	};
+}
 
 static void Test_Dots(void) {
 	enum {
@@ -2753,6 +2874,143 @@ static void Test_Dots(void) {
 	CHECK((mono >> 11) == (mono & 0x1F) && ((mono >> 5) & 0x3F) == 2 * (mono >> 11),
 		  "a mono dot is not grey: %04x", mono);
 
+	static WeUi_Gfx_DotsMorph_t morph;
+	static u16 expected[DOT_W * DOT_H];
+	memset(grid, 0, sizeof(grid));
+	grid[DOT_COLUMNS] = 0xFFFF;
+	WeUi_Gfx_Dots_Reset(&dots);
+	WeUi_Gfx_Dots_Frame(&dots, grid, DOT_COLUMNS, 0, &target, changed, NUM_ELEMENTS(changed),
+						&changedNum);
+	grid[DOT_COLUMNS]	  = 0;
+	grid[DOT_COLUMNS + 2] = 0x07E0;
+	WeUi_Gfx_Dots_MorphStart(&morph, &dots, grid);
+	CHECK(morph.Count == 1, "one LED should travel");
+	WeUi_Gfx_Dots_MorphFrame(&dots, &morph, 0, &target, changed, NUM_ELEMENTS(changed),
+							 &changedNum);
+	CHECK(changedNum == 0, "start changed the visible LED");
+	memcpy(expected, frame, sizeof(expected));
+	WeUi_Gfx_Dots_MorphFrame(&dots, &morph, 16, &target, changed, NUM_ELEMENTS(changed),
+							 &changedNum);
+	CHECK(!memcmp(expected, frame, sizeof(expected)), "LED jumped on departure");
+	WeUi_Gfx_Dots_MorphFrame(&dots, &morph, 128, &target, changed, NUM_ELEMENTS(changed),
+							 &changedNum);
+	u32 flightPx = 0;
+	s32 flightX = 0, flightY = 0;
+	for (u32 y = 0; y < DOT_H; y++)
+		for (u32 x = 0; x < DOT_W; x++)
+			if (frame[y * DOT_W + x]) {
+				flightPx++;
+				flightX += (s32)x;
+				flightY += (s32)y;
+			}
+	CHECK(flightPx > 0, "mid-flight dot missing");
+	const s32 midX = flightX / (s32)flightPx, midY = flightY / (s32)flightPx;
+	CHECK((midX - 15) * (midX - 15) + (midY - 15) * (midY - 15) > 4,
+		  "mid-flight stamp stayed on the chord: %d,%d", midX, midY);
+	CHECK(!frame[15 * DOT_W + 5] && !frame[15 * DOT_W + 25],
+		  "mid-flight stamp covered a grid centre");
+	WeUi_Gfx_Dots_MorphFrame(&dots, &morph, 255, &target, changed, NUM_ELEMENTS(changed),
+							 &changedNum);
+	memcpy(expected, frame, sizeof(expected));
+	WeUi_Gfx_Dots_Reset(&dots);
+	WeUi_Gfx_Dots_Frame(&dots, grid, DOT_COLUMNS, 0, &target, changed, NUM_ELEMENTS(changed),
+						&changedNum);
+	CHECK(!memcmp(expected, frame, sizeof(expected)), "morph changed the destination stamp");
+
+	grid[1] = grid[DOT_COLUMNS] = 0xFFFF;
+	WeUi_Gfx_Dots_MorphStart(&morph, &dots, grid);
+	CHECK(morph.Count == 3, "split endpoints");
+	WeUi_Gfx_Dots_MorphFrame(&dots, &morph, 128, &target, changed, NUM_ELEMENTS(changed),
+							 &changedNum);
+	WeUi_Gfx_Dots_MorphFrame(&dots, &morph, 255, &target, changed, NUM_ELEMENTS(changed),
+							 &changedNum);
+	memcpy(expected, frame, sizeof(expected));
+	WeUi_Gfx_Dots_Frame(&dots, grid, DOT_COLUMNS, 0, &target, changed, NUM_ELEMENTS(changed),
+						&changedNum);
+	CHECK(!changedNum, "landing invalidated the LED grid");
+	memset(frame, 0, sizeof(frame));
+	WeUi_Gfx_Dots_Reset(&dots);
+	WeUi_Gfx_Dots_Frame(&dots, grid, DOT_COLUMNS, 0, &target, changed, NUM_ELEMENTS(changed),
+						&changedNum);
+	CHECK(!memcmp(expected, frame, sizeof(expected)), "split left stray pixels outside the grid");
+
+	u16 source[DOT_COLUMNS * DOT_ROWS] = {0}, destination[DOT_COLUMNS * DOT_ROWS] = {0};
+	source[5]	   = 0xFFFF;
+	destination[7] = 0xFFFF;
+	WeUi_Gfx_Dots_Reset(&dots);
+	WeUi_Gfx_Dots_Frame(&dots, source, DOT_COLUMNS, 0.0f, &target, changed, NUM_ELEMENTS(changed),
+						&changedNum);
+	WeUi_Gfx_Dots_MorphStart(&morph, &dots, destination);
+	WeUi_Gfx_Dots_MorphUpdate(&morph, &dots, source, destination, 100.0f);
+	const float height				   = 10;
+	const WeUi_Gfx_DotsMotion_t custom = {
+		.Path	 = TestDotsPath,
+		.Context = &height,
+	};
+	WeUi_Gfx_Dots_MorphFrameWith(&dots, &morph, 0, &custom, &target, changed, NUM_ELEMENTS(changed),
+								 &changedNum);
+	CHECK(frame[15 * DOT_W + 15], "the departing light left its cell");
+	WeUi_Gfx_Dots_MorphFrameWith(&dots, &morph, 128, &custom, &target, changed,
+								 NUM_ELEMENTS(changed), &changedNum);
+	CHECK(frame[25 * DOT_W + 25], "custom path ignored its context");
+	destination[7] = 0;
+	destination[2] = 0xFFFF;
+	WeUi_Gfx_Dots_MorphUpdate(&morph, &dots, NULL, destination, 100.0f);
+	WeUi_Gfx_Dots_MorphFrameWith(&dots, &morph, 255, &custom, &target, changed,
+								 NUM_ELEMENTS(changed), &changedNum);
+	CHECK(frame[5 * DOT_W + 25] && !frame[15 * DOT_W + 35], "moving target missed on landing");
+
+	WeUi_Gfx_DotsField_t field				= {0};
+	const WeUi_Gfx_DotsMotion_t interactive = {
+		.Field = &field,
+	};
+	memcpy(expected, frame, sizeof(expected));
+	WeUi_Gfx_Dots_FieldTouch(&field, 20, 5, 30, 5);
+	CHECK(WeUi_Gfx_Dots_FieldStep(&field, &dots, 0.02f), "touch field expired immediately");
+	WeUi_Gfx_Dots_MorphFrameWith(&dots, &morph, 255, &interactive, &target, changed,
+								 NUM_ELEMENTS(changed), &changedNum);
+	CHECK(memcmp(expected, frame, sizeof(expected)), "stroke ignored the lit cell");
+	CHECK(!WeUi_Gfx_Dots_FieldStep(&field, &dots, 1.0f), "touch field failed to settle");
+	WeUi_Gfx_Dots_MorphFrameWith(&dots, &morph, 255, &interactive, &target, changed,
+								 NUM_ELEMENTS(changed), &changedNum);
+	CHECK(!memcmp(expected, frame, sizeof(expected)), "touch damaged the underlying picture");
+	WeUi_Gfx_Dots_FieldTouch(&field, -100, -100, -90, -90);
+	WeUi_Gfx_Dots_MorphFrameWith(&dots, &morph, 255, &interactive, &target, changed,
+								 NUM_ELEMENTS(changed), &changedNum);
+	CHECK(!memcmp(expected, frame, sizeof(expected)), "distant touch displaced the picture");
+	WeUi_Gfx_Dots_FieldShake(&field, 1.0f);
+	CHECK(WeUi_Gfx_Dots_FieldStep(&field, &dots, 0.46f), "shake field expired immediately");
+	WeUi_Gfx_Dots_MorphFrameWith(&dots, &morph, 255, &interactive, &target, changed,
+								 NUM_ELEMENTS(changed), &changedNum);
+	CHECK(memcmp(expected, frame, sizeof(expected)), "shake did not move lights");
+	CHECK(WeUi_Gfx_Dots_FieldStep(&field, &dots, 1.0f), "flock ended before its turn");
+	WeUi_Gfx_Dots_MorphFrameWith(&dots, &morph, 255, &interactive, &target, changed,
+								 NUM_ELEMENTS(changed), &changedNum);
+	CHECK(memcmp(expected, frame, sizeof(expected)), "flock snapped home");
+	CHECK(!WeUi_Gfx_Dots_FieldStep(&field, &dots, 3.0f), "flock did not settle");
+	WeUi_Gfx_Dots_MorphFrameWith(&dots, &morph, 255, &interactive, &target, changed,
+								 NUM_ELEMENTS(changed), &changedNum);
+	CHECK(!memcmp(expected, frame, sizeof(expected)), "shake left stray pixels");
+
+	/* A lifetime in seconds: the helper's decay empties a cell in that time, 0 keeps it forever */
+	CHECK(WeUi_Gfx_Dots_TrailDecay(0.0f) == 0.0f, "a trail that never fades got a decay");
+	WeUi_Gfx_DotsCfg_t timed = cfg;
+	timed.Decay				 = WeUi_Gfx_Dots_TrailDecay(1.0f);
+	CHECK(WeUi_Gfx_Dots_Init(&dots, &timed) == RET_STATE_SUCCESS, "a timed trail refused");
+	memset(grid, 0, sizeof(grid));
+	grid[0] = 0xFFFF;
+	WeUi_Gfx_Dots_Frame(&dots, grid, DOT_COLUMNS, 0.0f, &target, changed, NUM_ELEMENTS(changed),
+						&changedNum);
+	grid[0] = 0;
+	for (u32 f = 0; f < 30; f++)
+		WeUi_Gfx_Dots_Frame(&dots, grid, DOT_COLUMNS, 1.0f / 60, &target, changed,
+							NUM_ELEMENTS(changed), &changedNum);
+	CHECK(frame[5 * DOT_W + 5] != 0, "a one-second trail went out in half a second");
+	for (u32 f = 0; f < 36; f++)
+		WeUi_Gfx_Dots_Frame(&dots, grid, DOT_COLUMNS, 1.0f / 60, &target, changed,
+							NUM_ELEMENTS(changed), &changedNum);
+	CHECK(frame[5 * DOT_W + 5] == 0, "a one-second trail outlived its second");
+
 	/* What a pass cannot be */
 	WeUi_Gfx_DotsCfg_t bad = cfg;
 	bad.Columns			   = 0;
@@ -2781,10 +3039,10 @@ static void Test_Dots(void) {
 static void Test_Font(void) {
 	WeUi_Gfx_Font_Head_t head = {0};
 	memcpy(head.Magic, "WFNT", 4);
-	head.Version = WEUI_GFX_FONT_VERSION;
-	head.Glyphs	 = 2;
-	head.Line	 = 4;
-	head.Ascent	 = 3;
+	head.Version  = WEUI_GFX_FONT_VERSION;
+	head.Glyphs	  = 2;
+	head.Line	  = 4;
+	head.Ascent	  = 3;
 	head.BitsSize = 3;
 	head.ExtSize  = 6;
 
@@ -2821,7 +3079,7 @@ static void Test_Font(void) {
 	CHECK(WeUi_Gfx_Font_Level(&font, pcA, 1, 0) == 0, "the gap of the first row");
 	CHECK(WeUi_Gfx_Font_Level(&font, pcA, 1, 1) == 15, "the ink of the second row");
 
-	u16 pixels[64] = {0};
+	u16 pixels[64]				   = {0};
 	const WeUi_Gfx_Target_t target = {
 		.Format = WEUI_GFX_TARGET_RGB565,
 		.pBuf	= pixels,
@@ -2888,7 +3146,14 @@ static void Test_FontPacked(void) {
 
 	/* Three wide, two tall, rows one after another in one stream of nibbles */
 	const WeUi_Gfx_FontGlyph_t glyph = {
-		.Code = 'X', .BitsAt = 0, .ExtAt = 0, .Adv = 4, .W = 3, .H = 2, .Ox = 0, .Oy = 0,
+		.Code	= 'X',
+		.BitsAt = 0,
+		.ExtAt	= 0,
+		.Adv	= 4,
+		.W		= 3,
+		.H		= 2,
+		.Ox		= 0,
+		.Oy		= 0,
 	};
 	const u8 bits[3] = {0xFF, 0xFF, 0x0F};
 	const u8 ext[4]	 = {0, 2, 0, 2};
@@ -2905,7 +3170,7 @@ static void Test_FontPacked(void) {
 	const WeUi_Gfx_FontGlyph_t* pcX = WeUi_Gfx_Font_Glyph(&font, 'X');
 	CHECK(pcX != NULL && pcX->W == 3, "three wide");
 
-	u16 pixels[64] = {0};
+	u16 pixels[64]				   = {0};
 	const WeUi_Gfx_Target_t target = {
 		.Format = WEUI_GFX_TARGET_RGB565,
 		.pBuf	= pixels,
@@ -2954,7 +3219,14 @@ static void Test_FontTextScroll(void) {
 
 	/* Two pixels of ink a row, the pen moving two: ten glyphs to a line of twenty */
 	const WeUi_Gfx_FontGlyph_t glyph = {
-		.Code = 'A', .BitsAt = 0, .ExtAt = 0, .Adv = 2, .W = 1, .H = 2, .Ox = 0, .Oy = 1,
+		.Code	= 'A',
+		.BitsAt = 0,
+		.ExtAt	= 0,
+		.Adv	= 2,
+		.W		= 1,
+		.H		= 2,
+		.Ox		= 0,
+		.Oy		= 1,
 	};
 	const u8 bits[1] = {0xFF};
 	const u8 ext[4]	 = {0, 0, 0, 0};
@@ -2996,8 +3268,8 @@ static void Test_FontTextScroll(void) {
 	CHECK(text.Glyphs[0].Y == 8 && text.Glyphs[9].Y == 8 && text.Glyphs[10].Y == 14,
 		  "ten glyphs a row, the next row a step lower");
 
-	s16 x	= 0;
-	s16 y	= 0;
+	s16 x	 = 0;
+	s16 y	 = 0;
 	u8 alpha = 0;
 
 	WeUi_Gfx_FontText_Tick(&text, WEUI_GFX_FONT_TEXT_PACE_SPEECH, 500000);
@@ -3092,8 +3364,8 @@ static void Test_FontTextScroll(void) {
 	CHECK(FontText_Glyph(&fade, 0, &x, &y, &alpha) && alpha > 0 && alpha < 255,
 		  "the block fades the glyph in: alpha %u", alpha);
 	WeUi_Gfx_FontText_Tick(&fade, WEUI_GFX_FONT_TEXT_PACE_SPEECH, 240000);
-	CHECK(FontText_Glyph(&fade, 0, &x, &y, &alpha) && alpha == 255,
-		  "the fade-in is done: alpha %u", alpha);
+	CHECK(FontText_Glyph(&fade, 0, &x, &y, &alpha) && alpha == 255, "the fade-in is done: alpha %u",
+		  alpha);
 
 	/* A known sound folds the reveal into its length: twice the own span, half the clock a tick */
 	WeUi_Gfx_FontText_t paced = {0};
@@ -3124,7 +3396,7 @@ static void Test_FontTextScroll(void) {
 	/* The block fades out before it leaves: at half the outro it is half as bright */
 	WeUi_Gfx_FontTextBox_t longHold = box;
 	longHold.HoldUs					= 500000;
-	WeUi_Gfx_FontText_t going = {0};
+	WeUi_Gfx_FontText_t going		= {0};
 	CHECK(WeUi_Gfx_FontText_Show(&going, &longHold, NULL, "AAA", 0), "a reply that leaves");
 	WeUi_Gfx_FontText_Tick(&going, WEUI_GFX_FONT_TEXT_PACE_SPEECH, 1000000);
 	WeUi_Gfx_FontText_Tick(&going, WEUI_GFX_FONT_TEXT_PACE_HOLD, 1360000);
@@ -3139,7 +3411,7 @@ static void Test_FontTextScroll(void) {
 	/* A body past the glyph buffer is marked, so the caller can say the tail was not laid out */
 	char huge[WEUI_GFX_FONT_TEXT_GLYPHS_MAX + 2];
 	memset(huge, 'A', sizeof(huge) - 1);
-	huge[sizeof(huge) - 1] = '\0';
+	huge[sizeof(huge) - 1]	 = '\0';
 	WeUi_Gfx_FontText_t over = {0};
 	CHECK(WeUi_Gfx_FontText_Show(&over, &box, NULL, huge, 0), "a reply past the buffer");
 	CHECK(over.Truncated && over.GlyphNum == WEUI_GFX_FONT_TEXT_GLYPHS_MAX,
@@ -3201,6 +3473,10 @@ static const Test_t Tests[] = {
 	{"effect_max_frames", Test_EffectMaxFrames},
 	{"effect_frames", Test_EffectFrames},
 	{"push_bad_cfg", Test_PushRejectsBadCfg},
+	{
+		"morph",
+		Test_Morph,
+	},
 	{"push_lands", Test_PushLandsExactly},
 	{"scenemgr", Test_SceneMgr},
 #if WEUI_USE_COMPONENT__WIDGET_QR

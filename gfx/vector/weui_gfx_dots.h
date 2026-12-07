@@ -18,7 +18,7 @@
  * Cfg.Gamma: below 1 it lifts what is dim, so a thin line or a small sparkle that covers little
  * of its cell still lights a dot. It falls by Cfg.Decay levels a second, and the cell shows the
  * brighter of its level and that trail: a fast move or a change of pose leaves a fading tail on
- * the cells it passed.
+ * the cells it passed. WeUi_Gfx_Dots_TrailDecay() turns a lifetime in seconds into that rate.
  *
  * A dot keeps the cell's own colour, so a coloured picture stays coloured. MonoShare paints every
  * dot Mono instead, a share of the way there.
@@ -83,7 +83,8 @@ typedef struct {
 	 */
 	float Gamma;
 	WeUi_Gfx_Color_t Mono;
-	float Decay; /**< levels a second the trail loses */
+	float Decay; /**< levels a second the trail loses, or a lifetime through
+					WeUi_Gfx_Dots_TrailDecay */
 } WeUi_Gfx_DotsCfg_t;
 
 /** @brief What the pass keeps: the caller holds one, a cell its trail */
@@ -93,7 +94,7 @@ typedef struct {
 	s16 OriginX; /**< the first cell's dot's corner in the target, px */
 	s16 OriginY;
 	u8 Level[256]; /**< a colour's luma through Cfg.Gamma */
-	u8 Heat[WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX];
+	u16 Heat[WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX];
 	u8 Drawn[WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX];
 	/** The colour the cell last showed: a trail fades in it after the picture has left */
 	u16 Colour[WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX];
@@ -106,12 +107,15 @@ typedef struct {
  *        corners the dots never reach are the caller's to clear.
  * @return RET_STATE_ERR_PARAM for a grid over WEUI_GFX_DOTS_CELLS_MAX or empty, a dot bigger
  *         than its pitch or than WEUI_GFX_DOTS_DOT_MAX, DotBright below Dot, BrightAt past the
- *         top level, or a decay or gamma not above zero.
+ *         top level, or a decay below zero or gamma not above zero.
  */
 RET_STATE_t WeUi_Gfx_Dots_Init(WeUi_Gfx_Dots_t* pDots, const WeUi_Gfx_DotsCfg_t* pcCfg);
 
 /** @brief Nothing lit, no trail, every cell drawn again: the frame the caller has is new */
 void WeUi_Gfx_Dots_Reset(WeUi_Gfx_Dots_t* pDots);
+
+/** @brief The decay that empties a cell's trail in `seconds`: 0 keeps it forever */
+float WeUi_Gfx_Dots_TrailDecay(float seconds);
 
 /**
  * @brief The grid a frame on: the trail falls, each cell takes the brighter of its level and
@@ -127,5 +131,155 @@ void WeUi_Gfx_Dots_Reset(WeUi_Gfx_Dots_t* pDots);
 RET_STATE_t WeUi_Gfx_Dots_Frame(WeUi_Gfx_Dots_t* pDots, const u16* pcGrid, u32 gridStride, float dt,
 								const WeUi_Gfx_Target_t* pcTarget, WeUi_Gfx_ClipRect_t* pRects,
 								u8 max, u8* pNum);
+
+#if WEUI_USE_COMPONENT__MORPH
+
+/** @brief A light that only lands on the target, or only leaves the source */
+#define WEUI_GFX_DOTS_CELL_NONE 0xFFFF
+
+/** @brief Flags for how a particle enters or leaves the flight */
+#define WEUI_GFX_DOTS_PAIR_SPLIT 0x01u /**< spawns out of an existing source neighbour */
+#define WEUI_GFX_DOTS_PAIR_MERGE 0x02u /**< flies into a target neighbour and fades */
+
+/** @brief One light's two ends and its per-particle flight signature */
+typedef struct {
+	u16 From; /**< source cell, or WEUI_GFX_DOTS_CELL_NONE when only the target lands */
+	u16 To;	  /**< target cell, or WEUI_GFX_DOTS_CELL_NONE when only the source leaves */
+	u8 Delay; /**< 0..255 normalized start delay rank */
+	u8 Flags; /**< WEUI_GFX_DOTS_PAIR_SPLIT / MERGE */
+	s8 Curl;  /**< -127..127 perpendicular curve factor */
+	u8 Bulge; /**< 0..255 radial / lift factor */
+} WeUi_Gfx_DotsPair_t;
+
+typedef struct {
+	u16 Heat[WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX];
+	u16 Colour[WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX];
+} WeUi_Gfx_DotsTrail_t;
+
+#define WEUI_GFX_DOTS_PAIRS (2 * WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX)
+
+typedef struct {
+	WeUi_Gfx_DotsPair_t Pairs[WEUI_GFX_DOTS_PAIRS];
+	u16 Count;
+	u16 Sources[WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX];
+	u16 SourceCount;
+	u16 Targets[WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX];
+	u16 TargetCount;
+	u8 ToSeen[(WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX + 7) / 8];
+	/* The cloud passes work here: a cell list on the stack would cost the caller 32 KB */
+	u16 Live[WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX];
+	u16 Order[WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX];
+	float Keys[WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX];
+	u8 Used[WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX];
+	WeUi_Gfx_DotsTrail_t SourceTrail, TargetTrail;
+	WeUi_Gfx_PointF_t SourceCentre, TargetCentre;
+	u32 Nonce;
+	u8 Left, Right;
+	bool Started;
+	bool LiveSource;
+	WeUi_Gfx_ClipRect_t Previous;
+} WeUi_Gfx_DotsMorph_t;
+
+/* Coordinates and path offsets are in panel pixels. Phase is local to this light,
+ * after cubic S-curve easing. A path returns the offset from the linear From->To chord. */
+typedef struct {
+	WeUi_Gfx_Point_t From, To;
+	WeUi_Gfx_PointF_t FromCentre, ToCentre;
+	u16 SourceCell, TargetCell;
+	float Phase, LocalTime, Progress;
+	float Pulse;  /**< sin(pi * Phase): 0 at both ends, 1 at mid-flight */
+	float Spread; /**< user amplitude scale from Motion.Spread */
+	float Curl;	  /**< per-dot signed curvature in -1..1 */
+	float Bulge;  /**< per-dot radial/lift factor in 0.6..1.4 */
+	float ColumnShare, RowShare;
+	WeUi_Gfx_Point_t Centre;
+	const WeUi_Gfx_DotsCfg_t* Config;
+} WeUi_Gfx_DotsFlight_t;
+
+typedef WeUi_Gfx_PointF_t (*WeUi_Gfx_DotsPath_t)(const WeUi_Gfx_DotsFlight_t* pcFlight,
+												 const void* pcContext);
+
+WeUi_Gfx_PointF_t WeUi_Gfx_Dots_PathArc(const WeUi_Gfx_DotsFlight_t* pcFlight,
+										const void* pcContext);
+WeUi_Gfx_PointF_t WeUi_Gfx_Dots_PathDirect(const WeUi_Gfx_DotsFlight_t* pcFlight,
+										   const void* pcContext);
+WeUi_Gfx_PointF_t WeUi_Gfx_Dots_PathWave(const WeUi_Gfx_DotsFlight_t* pcFlight,
+										 const void* pcContext);
+WeUi_Gfx_PointF_t WeUi_Gfx_Dots_PathOrbit(const WeUi_Gfx_DotsFlight_t* pcFlight,
+										  const void* pcContext);
+
+#define WEUI_GFX_DOTS_TOUCH_SEGMENTS 12
+typedef struct {
+	WeUi_Gfx_Point_t Start, End;
+	float InvLengthSq;
+	float Life;
+} WeUi_Gfx_DotsStroke_t;
+
+typedef struct {
+	float ShakeLife, Strength;
+	u32 ShakeSeed;
+	float GravityX, GravityY;
+	WeUi_Gfx_PointF_t Spine[17];
+	u8 Next;
+	WeUi_Gfx_DotsStroke_t Strokes[WEUI_GFX_DOTS_TOUCH_SEGMENTS];
+	/* Per-cell nonlinear spring state (displacement and velocity in panel pixels) */
+	float OffsetX[WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX];
+	float OffsetY[WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX];
+	float VelX[WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX];
+	float VelY[WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX];
+	bool SpringActive;
+} WeUi_Gfx_DotsField_t;
+
+void WeUi_Gfx_Dots_FieldSetGravity(WeUi_Gfx_DotsField_t* pField, float gx, float gy);
+void WeUi_Gfx_Dots_FieldShake(WeUi_Gfx_DotsField_t* pField, float strength);
+void WeUi_Gfx_Dots_FieldTouch(WeUi_Gfx_DotsField_t* pField, s16 x0, s16 y0, s16 x1, s16 y1);
+
+/**
+ * @brief Advance the field by `dt` seconds, in stable sub-steps, against the grid's geometry;
+ *        false when all displacement has settled.
+ */
+bool WeUi_Gfx_Dots_FieldStep(WeUi_Gfx_DotsField_t* pField, const WeUi_Gfx_Dots_t* pcDots, float dt);
+
+typedef struct {
+	WeUi_Gfx_DotsPath_t Path;
+	const void* Context;
+	const WeUi_Gfx_DotsField_t* Field;
+	/** The share of the progress the starts spread over, 0 starts every light at once */
+	float Stagger;
+	/** Trajectory spread scale (0..2.5, default 1.0 when 0 is passed) */
+	float Spread;
+} WeUi_Gfx_DotsMotion_t;
+
+/* Capture the shown lights and their trails, and pair every light with the destination. A NULL
+ * destination starts a field on the same live image. */
+void WeUi_Gfx_Dots_MorphStart(WeUi_Gfx_DotsMorph_t* pMorph, const WeUi_Gfx_Dots_t* pcDots,
+							  const u16* pcGrid);
+
+/* Refresh either tightly packed RGB565 grid between frames. NULL retains that endpoint. */
+void WeUi_Gfx_Dots_MorphUpdate(WeUi_Gfx_DotsMorph_t* pMorph, const WeUi_Gfx_Dots_t* pcDots,
+							   const u16* pcFromGrid, const u16* pcToGrid, float dt);
+
+/**
+ * @brief Draw the flight over the last shown frame at `progress` in 0..255.
+ *
+ * The pass clears the boxes it drew last time to black - the LED panel's background - and paints
+ * the lights over them; the caller clears nothing. At 255 every target cell is stamped at its
+ * centre from the target trail, its heat and colour are copied into `pDots`, and `pDots` is left
+ * ready for WeUi_Gfx_Dots_Frame() to report no change. `progress` 0 before the morph has started
+ * draws nothing unless the source is live or a field is attached.
+ *
+ * @param pRects the boxes touched this frame, at most one; `*pNum` is 0 when nothing was drawn
+ */
+RET_STATE_t WeUi_Gfx_Dots_MorphFrameWith(WeUi_Gfx_Dots_t* pDots, WeUi_Gfx_DotsMorph_t* pMorph,
+										 u8 progress, const WeUi_Gfx_DotsMotion_t* pcMotion,
+										 const WeUi_Gfx_Target_t* pcTarget,
+										 WeUi_Gfx_ClipRect_t* pRects, u8 max, u8* pNum);
+
+/** @brief WeUi_Gfx_Dots_MorphFrameWith() with the default Arc path and no field */
+RET_STATE_t WeUi_Gfx_Dots_MorphFrame(WeUi_Gfx_Dots_t* pDots, WeUi_Gfx_DotsMorph_t* pMorph,
+									 u8 progress, const WeUi_Gfx_Target_t* pcTarget,
+									 WeUi_Gfx_ClipRect_t* pRects, u8 max, u8* pNum);
+
+#endif /* WEUI_USE_COMPONENT__MORPH */
 
 #endif /* __WEUI_GFX_DOTS_H */

@@ -195,6 +195,16 @@ static void WeUi_DemoTransition_Melt(void) {
 						 DEMO_TRANSITION_MELT_COLUMN_PX);
 }
 
+#if WEUI_USE_COMPONENT__MORPH
+#define DEMO_TRANSITION_MORPH_PAIRS 256
+static WeUi_Gfx_MorphPair_t DemoTransition_MorphPairs[DEMO_TRANSITION_MORPH_PAIRS];
+
+static void WeUi_DemoTransition_Morph(void) {
+	WeUi_Gfx_Effect_Morph(WeUi_DemoTransition_RenderIncoming, DEMO_TRANSITION_FRAMES, NULL,
+						  DemoTransition_MorphPairs, DEMO_TRANSITION_MORPH_PAIRS);
+}
+#endif
+
 typedef struct {
 	const char* Label; /* drawn on the picture the transition brings in */
 	VoidFunc_t Play;
@@ -225,6 +235,9 @@ static const WeUi_DemoTransition_Step_t DemoTransition_Steps[] = {
 	{"wave", WeUi_DemoTransition_Wave},
 	{"rain", WeUi_DemoTransition_Rain},
 	{"melt", WeUi_DemoTransition_Melt},
+#if WEUI_USE_COMPONENT__MORPH
+	{"morph", WeUi_DemoTransition_Morph},
+#endif
 };
 
 void WeUi_DrawDemo_Transitions(void) {

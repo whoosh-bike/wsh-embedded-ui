@@ -1,8 +1,6 @@
 #include "weui_gfx_fill.h"
-
 #include "weui_gfx_adapter.h"
 #include "weui_gfx_transform.h"
-#include <float.h>
 
 #define WEUI_GFX_FILL_CHANNEL_BITS 8
 #define WEUI_GFX_FILL_CHANNEL_MASK 0xFFu

@@ -1,25 +1,16 @@
 #include "weui_gfx_dots.h"
-
-#include <math.h>
-#include <string.h>
-
+#include "mathlib_common.h"
 #include "weui_gfx_adapter.h"
 #include "weui_gfx_transform.h"
 
 #if WEUI_USE_COMPONENT__DOTS
 
-/* A cell's trail in 0..255, a level 1/16 of it: the sixteenths below a level still count, so a
- * trail that falls between two levels lands on the lower one only when it is all but there */
-#define WEUI_GFX_DOTS_HEAT_MAX	 255
+#define WEUI_GFX_DOTS_HEAT_MAX	 65535
 #define WEUI_GFX_DOTS_HEAT_LEVEL (WEUI_GFX_DOTS_HEAT_MAX / WEUI_GFX_DOTS_LEVEL_MAX)
+#define WEUI_GFX_DOTS_EDGE		 0.5f
 
-/* A dot's edge is one pixel wide, whatever the dot's size */
-#define WEUI_GFX_DOTS_EDGE 0.5f
-
-/* A diamond for the square's area: its vertex reach against the square's half size */
 #define WEUI_GFX_DOTS_DIAMOND_REACH 1.15f
 
-/* A heart from two lobes and a point, in shares of the dot's half size, y down */
 #define WEUI_GFX_DOTS_HEART_LOBE_X	0.42f
 #define WEUI_GFX_DOTS_HEART_LOBE_Y	(-0.42f)
 #define WEUI_GFX_DOTS_HEART_LOBE_R	0.46f
@@ -27,7 +18,32 @@
 #define WEUI_GFX_DOTS_HEART_BASE_X	0.86f
 #define WEUI_GFX_DOTS_HEART_POINT_Y 0.95f
 
-/* The colour a cell's dot is drawn at, per coverage step of its stamp */
+static inline float Clamp01(float v) {
+	return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+}
+
+static inline float SmoothStep(float a, float b, float u) {
+	const float x = Clamp01((u - a) / (b - a));
+	return x * x * (3.0f - 2.0f * x);
+}
+
+static inline float DotHash(u32 n) {
+	n ^= n >> 16;
+	n *= 0x7feb352du;
+	n ^= n >> 15;
+	n *= 0x846ca68bu;
+	n ^= n >> 16;
+	return (float)(n >> 8) * (1.0f / 16777216.0f);
+}
+
+static inline float WrapAngle(float a) {
+	while (a > M_PIf)
+		a -= 2.0f * M_PIf;
+	while (a < -M_PIf)
+		a += 2.0f * M_PIf;
+	return a;
+}
+
 static void WeUi_Gfx_Dots_Shades(u16* pShades, u16 colour, u8 level, bool be) {
 	for (u8 cover = 0; cover <= WEUI_GFX_DOTS_COVER_MAX; cover++) {
 		const u32 share = (u32)level * cover;
@@ -40,20 +56,17 @@ static void WeUi_Gfx_Dots_Shades(u16* pShades, u16 colour, u8 level, bool be) {
 	}
 }
 
-/* The dot's stamp: the share of each pixel it covers, a nibble */
 static void WeUi_Gfx_Dots_Stamp(u8* pcMask, u8 size, const WeUi_Gfx_DotsCfg_t* pcCfg) {
 	const float half	 = (float)size * .5f;
 	const float radius	 = half * (float)pcCfg->Corner / 255.0f;
 	const float straight = half - radius;
 	const float centre	 = half - .5f;
-	/* A diamond for its area: the same as the square's, its corners a little past the middle */
 	const float reach	 = half * WEUI_GFX_DOTS_DIAMOND_REACH;
 
 	for (u8 y = 0; y < size; y++)
 		for (u8 x = 0; x < size; x++) {
 			const float dx = (float)x - centre;
 			const float dy = (float)y - centre;
-			/* Distance to the edge, positive outside: the cover of a pixel is its fall from that */
 			float d;
 			switch (pcCfg->Shape) {
 				case WEUI_GFX_DOTS_CIRCLE:
@@ -63,13 +76,11 @@ static void WeUi_Gfx_Dots_Stamp(u8* pcMask, u8 size, const WeUi_Gfx_DotsCfg_t* p
 					d = (fabsf(dx) + fabsf(dy) - reach) * (float)M_SQRT1_2;
 					break;
 				case WEUI_GFX_DOTS_TRIANGLE: {
-					/* Point up: the width at a height grows from nothing at the apex to the base */
 					const float u = dx / half, v = dy / half;
 					d = fmaxf(fabsf(u) - (v + 1.0f) * .5f, v - 1.0f) * half;
 					break;
 				}
 				case WEUI_GFX_DOTS_HEART: {
-					/* Two lobes over a triangle: the nearer of the shapes is the outline */
 					const float u = dx / half, v = dy / half;
 					const float lx	  = u + WEUI_GFX_DOTS_HEART_LOBE_X;
 					const float rx	  = u - WEUI_GFX_DOTS_HEART_LOBE_X;
@@ -92,8 +103,6 @@ static void WeUi_Gfx_Dots_Stamp(u8* pcMask, u8 size, const WeUi_Gfx_DotsCfg_t* p
 					break;
 				}
 				default: {
-					/* A rounded box: the nearest side where the pixel is inside it, and the
-					 * corner's arc where it is past both */
 					const float qx	 = fabsf(dx) - straight;
 					const float qy	 = fabsf(dy) - straight;
 					const float outX = fmaxf(qx, 0.0f);
@@ -109,7 +118,6 @@ static void WeUi_Gfx_Dots_Stamp(u8* pcMask, u8 size, const WeUi_Gfx_DotsCfg_t* p
 		}
 }
 
-/* A cell's brightness, 0..LEVEL_MAX, from its 5-6-5 colour's luma through the pass's curve */
 static u8 WeUi_Gfx_Dots_Luma(u16 colour) {
 	const u32 red	= (u32)((colour >> 11) & 0x1Fu) * 255u / 31u;
 	const u32 green = (u32)((colour >> 5) & 0x3Fu) * 255u / 63u;
@@ -118,7 +126,6 @@ static u8 WeUi_Gfx_Dots_Luma(u16 colour) {
 	return (u8)((red * 77u + green * 150u + blue * 29u) >> 8);
 }
 
-/* The luma of a colour to a level, a gamma the caller chose: below 1 lifts what is dim */
 static void WeUi_Gfx_Dots_Curve(WeUi_Gfx_Dots_t* pDots, float gamma) {
 	for (u32 luma = 0; luma < NUM_ELEMENTS(pDots->Level); luma++) {
 		const float share  = powf((float)luma / 255.0f, gamma);
@@ -126,7 +133,6 @@ static void WeUi_Gfx_Dots_Curve(WeUi_Gfx_Dots_t* pDots, float gamma) {
 	}
 }
 
-/* The cell's colour, MonoShare of the way to the mono one */
 static u16 WeUi_Gfx_Dots_Mix(u16 colour, u16 mono, u8 share) {
 	if (share == 0)
 		return colour;
@@ -145,10 +151,6 @@ static u16 WeUi_Gfx_Dots_Mono565(const WeUi_Gfx_DotsCfg_t* pcCfg) {
 	return WeUi_Gfx_Adapter_RawTo565(WeUi_Gfx_Transform_Color2Bytes(pcCfg->Mono));
 }
 
-/**
- * A dot's box in the target: filled with the shades through the stamp, or with black when there
- * are none. Clipped to what the target holds - a dot at the panel's edge loses the pixels past it.
- */
 static void WeUi_Gfx_Dots_Box(const WeUi_Gfx_Target_t* pcTarget, s16 x0, s16 y0, u8 size,
 							  const u16* pcShades, const u8* pcMask) {
 	const WeUi_Gfx_ClipRect_t* pcRect = &pcTarget->Rect;
@@ -169,12 +171,11 @@ static void WeUi_Gfx_Dots_Box(const WeUi_Gfx_Target_t* pcTarget, s16 x0, s16 y0,
 
 		const u8* pcCover = &pcMask[(u32)(y - y0) * size];
 		for (s16 x = left; x < right; x++)
-			pRow[x - left] = pcShades[pcCover[x - x0]];
+			if (pcCover[x - x0])
+				pRow[x - left] = pcShades[pcCover[x - x0]];
 	}
 }
 
-/* A box added to the list, merged with every one near it: a panel takes a rectangle as one
- * window, so two dots a pixel apart are worth one */
 static void WeUi_Gfx_Dots_Add(WeUi_Gfx_ClipRect_t* pRects, u8* pNum, u8 max,
 							  WeUi_Gfx_ClipRect_t box, s32 gap) {
 	if (box.X0 >= box.X1 || box.Y0 >= box.Y1)
@@ -193,7 +194,7 @@ static void WeUi_Gfx_Dots_Add(WeUi_Gfx_ClipRect_t* pRects, u8* pNum, u8 max,
 		box.X1	  = GET_MAX(box.X1, pc->X1);
 		box.Y1	  = GET_MAX(box.Y1, pc->Y1);
 		pRects[i] = pRects[--*pNum];
-		i		  = 0; /* the grown one may now reach those passed over */
+		i		  = 0;
 	}
 
 	if (*pNum == max) {
@@ -207,8 +208,6 @@ static void WeUi_Gfx_Dots_Add(WeUi_Gfx_ClipRect_t* pRects, u8* pNum, u8 max,
 	pRects[(*pNum)++] = box;
 }
 
-/* A dot's box in the target, cut to what it holds: a dot at the panel's edge loses the pixels
- * past it */
 static WeUi_Gfx_ClipRect_t WeUi_Gfx_Dots_BoxOf(const WeUi_Gfx_Target_t* pcTarget, s16 cx, s16 cy,
 											   u8 size) {
 	const s16 x0 = (s16)(cx - size / 2);
@@ -253,8 +252,23 @@ RET_STATE_t WeUi_Gfx_Dots_Init(WeUi_Gfx_Dots_t* pDots, const WeUi_Gfx_DotsCfg_t*
 void WeUi_Gfx_Dots_Reset(WeUi_Gfx_Dots_t* pDots) {
 	memset(pDots->Heat, 0, sizeof(pDots->Heat));
 	memset(pDots->Colour, 0, sizeof(pDots->Colour));
-	/* No level is 255: every cell is drawn on the first frame after this */
 	memset(pDots->Drawn, 0xFF, sizeof(pDots->Drawn));
+}
+
+float WeUi_Gfx_Dots_TrailDecay(float seconds) {
+	/* A cell's level rounds to zero at a thirtieth of its heat, so the whole fall is ln(30) */
+	return seconds > 0.0f ? logf(30.0f) / seconds : 0.0f;
+}
+
+static u8 AdvanceLight(const WeUi_Gfx_Dots_t* dots, u16 colour, u16 mono, float fall, u16* heat,
+					   u16* shade) {
+	const u8 source = dots->Level[WeUi_Gfx_Dots_Luma(colour)];
+	if (source)
+		*shade = WeUi_Gfx_Dots_Mix(colour, mono, dots->Cfg.MonoShare);
+	const u16 cooled = fall < 1.0f ? (u16)(*heat * fall) : *heat;
+	*heat			 = GET_MAX(cooled, (u16)(source * WEUI_GFX_DOTS_HEAT_LEVEL));
+	return (u8)(((u32)*heat * WEUI_GFX_DOTS_LEVEL_MAX + WEUI_GFX_DOTS_HEAT_MAX / 2) /
+				WEUI_GFX_DOTS_HEAT_MAX);
 }
 
 RET_STATE_t WeUi_Gfx_Dots_Frame(WeUi_Gfx_Dots_t* pDots, const u16* pcGrid, u32 gridStride, float dt,
@@ -269,7 +283,6 @@ RET_STATE_t WeUi_Gfx_Dots_Frame(WeUi_Gfx_Dots_t* pDots, const u16* pcGrid, u32 g
 	const WeUi_Gfx_DotsCfg_t* pcCfg = &pDots->Cfg;
 	const bool be					= pcTarget->Format == WEUI_GFX_TARGET_RGB565_BE;
 	const u16 mono					= WeUi_Gfx_Dots_Mono565(pcCfg);
-	/* The grid is centred in the target, and so are its cells' dots in the cells */
 	const s16 wide					= (s16)(pcCfg->Columns * pcCfg->Pitch);
 	const s16 high					= (s16)(pcCfg->Rows * pcCfg->Pitch);
 	pDots->OriginX =
@@ -285,24 +298,8 @@ RET_STATE_t WeUi_Gfx_Dots_Frame(WeUi_Gfx_Dots_t* pDots, const u16* pcGrid, u32 g
 		for (u8 column = 0; column < pcCfg->Columns; column++) {
 			const u32 cell	 = (u32)row * pcCfg->Columns + column;
 			const u16 colour = pcGrid[(u32)row * gridStride + column];
-			const u8 source	 = pDots->Level[WeUi_Gfx_Dots_Luma(colour)];
-			const u8 target	 = (u8)(source * WEUI_GFX_DOTS_HEAT_LEVEL);
-
-			/* The cell's colour is the one it showed last: a trail fades in that, not in the
-			 * black the picture has left behind */
-			const u16 shade = source > 0 ? WeUi_Gfx_Dots_Mix(colour, mono, pcCfg->MonoShare)
-										 : pDots->Colour[cell];
-
-			u8 heat = pDots->Heat[cell];
-			if (fall < 1.0f)
-				heat = (u8)((float)heat * fall);
-			if (target > heat)
-				heat = target;
-			pDots->Heat[cell] = heat;
-
-			const u8 level =
-				(u8)(((u16)heat * WEUI_GFX_DOTS_LEVEL_MAX + WEUI_GFX_DOTS_HEAT_MAX / 2) /
-					 WEUI_GFX_DOTS_HEAT_MAX);
+			u16 shade		 = pDots->Colour[cell];
+			const u8 level	 = AdvanceLight(pDots, colour, mono, fall, &pDots->Heat[cell], &shade);
 			if (level == pDots->Drawn[cell] && shade == pDots->Colour[cell])
 				continue;
 
@@ -315,7 +312,6 @@ RET_STATE_t WeUi_Gfx_Dots_Frame(WeUi_Gfx_Dots_t* pDots, const u16* pcGrid, u32 g
 			const s16 x0  = (s16)(cx - size / 2);
 			const s16 y0  = (s16)(cy - size / 2);
 
-			/* The biggest box first: a dot that shrinks leaves no ring of its old size */
 			const u8 biggest = pcCfg->DotBright;
 			WeUi_Gfx_Dots_Box(pcTarget, (s16)(cx - biggest / 2), (s16)(cy - biggest / 2), biggest,
 							  NULL, NULL);
@@ -331,5 +327,907 @@ RET_STATE_t WeUi_Gfx_Dots_Frame(WeUi_Gfx_Dots_t* pDots, const u16* pcGrid, u32 g
 
 	return RET_STATE_SUCCESS;
 }
+
+#if WEUI_USE_COMPONENT__MORPH
+
+static u8 TrailLevel(const WeUi_Gfx_DotsTrail_t* pcTrail, u16 cell) {
+	return (u8)(((u32)pcTrail->Heat[cell] * WEUI_GFX_DOTS_LEVEL_MAX + WEUI_GFX_DOTS_HEAT_MAX / 2) /
+				WEUI_GFX_DOTS_HEAT_MAX);
+}
+
+static void AdvanceTrail(const WeUi_Gfx_Dots_t* pcDots, const u16* pcGrid,
+						 WeUi_Gfx_DotsTrail_t* pTrail, float fall) {
+	const u16 mono = WeUi_Gfx_Dots_Mono565(&pcDots->Cfg);
+	for (u16 cell = 0; cell < pcDots->CellsNum; cell++)
+		AdvanceLight(pcDots, pcGrid[cell], mono, fall, &pTrail->Heat[cell], &pTrail->Colour[cell]);
+}
+
+static WeUi_Gfx_Point_t CellCentre(const WeUi_Gfx_Dots_t* pcDots, u16 cell) {
+	const s16 pitch = pcDots->Cfg.Pitch;
+	return (WeUi_Gfx_Point_t){
+		pcDots->OriginX + (cell % pcDots->Cfg.Columns) * pitch + pitch / 2,
+		pcDots->OriginY + (cell / pcDots->Cfg.Columns) * pitch + pitch / 2,
+	};
+}
+
+static void OrderCellsByAxis(WeUi_Gfx_DotsMorph_t* pMorph, const WeUi_Gfx_Dots_t* pcDots,
+							 const u16* pcCells, u16 count, float dirX, float dirY, u16* pOrdered) {
+	if (count == 0)
+		return;
+	if (count == 1) {
+		pOrdered[0] = pcCells[0];
+		return;
+	}
+
+	u16 bins[257];
+	memset(bins, 0, sizeof(bins));
+
+	const float cols = (float)pcDots->Cfg.Columns;
+	const float rows = (float)pcDots->Cfg.Rows;
+	float* keys		 = pMorph->Keys;
+	float lo = 1e9f, hi = -1e9f;
+
+	for (u16 i = 0; i < count; i++) {
+		const u16 c		   = pcCells[i];
+		const float x	   = (float)(c % pcDots->Cfg.Columns) / cols - 0.5f;
+		const float y	   = (float)(c / pcDots->Cfg.Columns) / rows - 0.5f;
+		const float along  = x * dirX + y * dirY;
+		const float across = -x * dirY + y * dirX;
+		const float k	   = along + 0.35f * across;
+		keys[i]			   = k;
+		if (k < lo)
+			lo = k;
+		if (k > hi)
+			hi = k;
+	}
+
+	const float scale = hi > lo ? 255.0f / (hi - lo) : 0.0f;
+	for (u16 i = 0; i < count; i++) {
+		const u16 b = (u16)((keys[i] - lo) * scale);
+		bins[b + 1]++;
+	}
+	for (u16 b = 1; b <= 256; b++)
+		bins[b] += bins[b - 1];
+	for (u16 i = 0; i < count; i++) {
+		const u16 b			= (u16)((keys[i] - lo) * scale);
+		pOrdered[bins[b]++] = pcCells[i];
+	}
+}
+
+static WeUi_Gfx_PointF_t CollectLitCells(const WeUi_Gfx_Dots_t* pcDots,
+										 const WeUi_Gfx_DotsTrail_t* pcTrail, u16* pOutCells,
+										 u16* pOutCount, u8* pOutLeft, u8* pOutRight) {
+	u16 n	 = 0;
+	u8 left	 = pcDots->Cfg.Columns;
+	u8 right = 0;
+	float sx = 0.0f;
+	float sy = 0.0f;
+
+	for (u16 cell = 0; cell < pcDots->CellsNum; cell++) {
+		if (!TrailLevel(pcTrail, cell))
+			continue;
+		pOutCells[n++]	= cell;
+		const u8 column = (u8)(cell % pcDots->Cfg.Columns);
+		const u8 row	= (u8)(cell / pcDots->Cfg.Columns);
+		left			= GET_MIN(left, column);
+		right			= GET_MAX(right, column);
+		sx += (float)column;
+		sy += (float)row;
+	}
+
+	*pOutCount = n;
+	if (pOutLeft)
+		*pOutLeft = left;
+	if (pOutRight)
+		*pOutRight = right;
+
+	if (n == 0)
+		return (WeUi_Gfx_PointF_t){(float)pcDots->Cfg.Columns * 0.5f,
+								   (float)pcDots->Cfg.Rows * 0.5f};
+
+	return (WeUi_Gfx_PointF_t){sx / (float)n, sy / (float)n};
+}
+
+static void MakePairSignature(WeUi_Gfx_DotsPair_t* pPair, const WeUi_Gfx_Dots_t* pcDots,
+							  const WeUi_Gfx_DotsMorph_t* pcMorph, u16 index, u16 totalRanks) {
+	const u16 refCell = pPair->From != WEUI_GFX_DOTS_CELL_NONE ? pPair->From : pPair->To;
+	const float nx =
+		((float)(refCell % pcDots->Cfg.Columns) + 0.5f) / (float)pcDots->Cfg.Columns - 0.5f;
+	const float ny =
+		((float)(refCell / pcDots->Cfg.Columns) + 0.5f) / (float)pcDots->Cfg.Rows - 0.5f;
+
+	const u32 h		   = (u32)index * 7919u + pcMorph->Nonce * 104729u + (u32)refCell * 31u;
+	const float jitter = DotHash(h) - 0.5f;
+
+	const float flockSign = (pcMorph->Nonce & 1u) ? 1.0f : -1.0f;
+	const float smoothCurl =
+		flockSign * (0.65f + 0.35f * sinf(nx * 3.5f + ny * 2.5f)) + 0.14f * jitter;
+	const float clampedCurl = GET_MAX(-1.0f, GET_MIN(1.0f, smoothCurl));
+	pPair->Curl				= (s8)(clampedCurl * 127.0f);
+
+	const float smoothBulge = Clamp01(0.5f + 0.38f * cosf(ny * 3.2f - nx * 2.0f) + 0.12f * jitter);
+	pPair->Bulge			= (u8)(smoothBulge * 255.0f + 0.5f);
+
+	const float rankShare = totalRanks > 1 ? (float)index / (float)(totalRanks - 1) : 0.5f;
+	const float delay	  = Clamp01(0.90f * rankShare + 0.10f * (jitter + 0.5f));
+	pPair->Delay		  = (u8)(delay * 255.0f + 0.5f);
+}
+
+static void MatchClouds(WeUi_Gfx_DotsMorph_t* pMorph, const WeUi_Gfx_Dots_t* pcDots) {
+	const float baseAngle = (float)(pMorph->Nonce & 7u) * (M_PIf * 0.25f);
+	const float srcDirX	  = cosf(baseAngle);
+	const float srcDirY	  = sinf(baseAngle);
+	const float dstAngle  = baseAngle + 2.3561945f;
+	const float dstDirX	  = cosf(dstAngle);
+	const float dstDirY	  = sinf(dstAngle);
+
+	OrderCellsByAxis(pMorph, pcDots, pMorph->Sources, pMorph->SourceCount, srcDirX, srcDirY,
+					 pMorph->Order);
+	memcpy(pMorph->Sources, pMorph->Order, pMorph->SourceCount * sizeof(u16));
+	OrderCellsByAxis(pMorph, pcDots, pMorph->Targets, pMorph->TargetCount, dstDirX, dstDirY,
+					 pMorph->Order);
+	memcpy(pMorph->Targets, pMorph->Order, pMorph->TargetCount * sizeof(u16));
+
+	const u16 srcN = pMorph->SourceCount;
+	const u16 dstN = pMorph->TargetCount;
+	pMorph->Count  = 0;
+
+	if (srcN == 0 && dstN == 0)
+		return;
+
+	if (srcN == 0) {
+		const u16 centerCell =
+			(u16)((pcDots->Cfg.Rows / 2) * pcDots->Cfg.Columns + (pcDots->Cfg.Columns / 2));
+		for (u16 i = 0; i < dstN; i++) {
+			WeUi_Gfx_DotsPair_t pair = {
+				.From  = centerCell,
+				.To	   = pMorph->Targets[i],
+				.Flags = WEUI_GFX_DOTS_PAIR_SPLIT,
+			};
+			MakePairSignature(&pair, pcDots, pMorph, i, dstN);
+			pMorph->Pairs[pMorph->Count++] = pair;
+		}
+		return;
+	}
+
+	if (dstN == 0) {
+		const u16 centerCell = pMorph->Sources[srcN / 2];
+		for (u16 j = 0; j < srcN; j++) {
+			WeUi_Gfx_DotsPair_t pair = {
+				.From  = pMorph->Sources[j],
+				.To	   = centerCell,
+				.Flags = WEUI_GFX_DOTS_PAIR_MERGE,
+			};
+			MakePairSignature(&pair, pcDots, pMorph, j, srcN);
+			pMorph->Pairs[pMorph->Count++] = pair;
+		}
+		return;
+	}
+
+	if (srcN >= dstN) {
+		u8* used = pMorph->Used;
+		memset(used, 0, srcN);
+
+		for (u16 i = 0; i < dstN; i++) {
+			const u16 j				 = (u16)(((u32)i * 2u + 1u) * srcN / (2u * dstN));
+			used[j]					 = 1;
+			WeUi_Gfx_DotsPair_t pair = {
+				.From  = pMorph->Sources[j],
+				.To	   = pMorph->Targets[i],
+				.Flags = 0,
+			};
+			MakePairSignature(&pair, pcDots, pMorph, i, dstN);
+			pMorph->Pairs[pMorph->Count++] = pair;
+		}
+
+		for (u16 j = 0; j < srcN; j++) {
+			if (used[j])
+				continue;
+			u16 i = (u16)((u32)j * dstN / srcN);
+			if (i >= dstN)
+				i = dstN - 1;
+			WeUi_Gfx_DotsPair_t pair = {
+				.From  = pMorph->Sources[j],
+				.To	   = pMorph->Targets[i],
+				.Flags = WEUI_GFX_DOTS_PAIR_MERGE,
+			};
+			MakePairSignature(&pair, pcDots, pMorph, i, dstN);
+			pMorph->Pairs[pMorph->Count++] = pair;
+		}
+		return;
+	}
+
+	u8* used = pMorph->Used;
+	memset(used, 0, dstN);
+
+	for (u16 j = 0; j < srcN; j++) {
+		const u16 i				 = (u16)(((u32)j * 2u + 1u) * dstN / (2u * srcN));
+		used[i]					 = 1;
+		WeUi_Gfx_DotsPair_t pair = {
+			.From  = pMorph->Sources[j],
+			.To	   = pMorph->Targets[i],
+			.Flags = 0,
+		};
+		MakePairSignature(&pair, pcDots, pMorph, i, dstN);
+		pMorph->Pairs[pMorph->Count++] = pair;
+	}
+
+	for (u16 i = 0; i < dstN; i++) {
+		if (used[i])
+			continue;
+		u16 j = (u16)((u32)i * srcN / dstN);
+		if (j >= srcN)
+			j = srcN - 1;
+		WeUi_Gfx_DotsPair_t pair = {
+			.From  = pMorph->Sources[j],
+			.To	   = pMorph->Targets[i],
+			.Flags = WEUI_GFX_DOTS_PAIR_SPLIT,
+		};
+		MakePairSignature(&pair, pcDots, pMorph, i, dstN);
+		pMorph->Pairs[pMorph->Count++] = pair;
+	}
+}
+
+void WeUi_Gfx_Dots_MorphStart(WeUi_Gfx_DotsMorph_t* pMorph, const WeUi_Gfx_Dots_t* pcDots,
+							  const u16* pcGrid) {
+	const size_t bytes	   = pcDots->CellsNum * sizeof(pcDots->Colour[0]);
+	const size_t heatBytes = pcDots->CellsNum * sizeof(pcDots->Heat[0]);
+	memcpy(pMorph->SourceTrail.Heat, pcDots->Heat, heatBytes);
+	memcpy(pMorph->SourceTrail.Colour, pcDots->Colour, bytes);
+	if (pcGrid) {
+		memset(pMorph->TargetTrail.Heat, 0, heatBytes);
+		memset(pMorph->TargetTrail.Colour, 0, bytes);
+		AdvanceTrail(pcDots, pcGrid, &pMorph->TargetTrail, 1.0f);
+	} else {
+		memcpy(pMorph->TargetTrail.Heat, pcDots->Heat, heatBytes);
+		memcpy(pMorph->TargetTrail.Colour, pcDots->Colour, bytes);
+	}
+
+	pMorph->Nonce = pMorph->Nonce * 1664525u + 1013904223u;
+	memset(pMorph->ToSeen, 0, sizeof(pMorph->ToSeen));
+
+	pMorph->SourceCentre = CollectLitCells(pcDots, &pMorph->SourceTrail, pMorph->Sources,
+										   &pMorph->SourceCount, NULL, NULL);
+	pMorph->TargetCentre = CollectLitCells(pcDots, &pMorph->TargetTrail, pMorph->Targets,
+										   &pMorph->TargetCount, &pMorph->Left, &pMorph->Right);
+
+	for (u16 i = 0; i < pMorph->TargetCount; i++) {
+		const u16 c = pMorph->Targets[i];
+		pMorph->ToSeen[c >> 3] |= (u8)(1u << (c & 7u));
+	}
+
+	if (pcGrid == NULL) {
+		/* Field-only mode (touch swipe or shake on the same character): bind each lit cell to
+		 * itself so no cross-side colour or symmetric ghost dot can ever appear */
+		pMorph->Count = 0;
+		for (u16 i = 0; i < pMorph->TargetCount; i++) {
+			const u16 c					   = pMorph->Targets[i];
+			pMorph->Pairs[pMorph->Count++] = (WeUi_Gfx_DotsPair_t){
+				.From  = c,
+				.To	   = c,
+				.Flags = 0,
+			};
+		}
+	} else {
+		MatchClouds(pMorph, pcDots);
+	}
+
+	pMorph->Started	   = false;
+	pMorph->LiveSource = false;
+	pMorph->Previous   = (WeUi_Gfx_ClipRect_t){0};
+}
+
+void WeUi_Gfx_Dots_MorphUpdate(WeUi_Gfx_DotsMorph_t* pMorph, const WeUi_Gfx_Dots_t* pcDots,
+							   const u16* pcFromGrid, const u16* pcToGrid, float dt) {
+	const float fall = dt > 0.0f ? expf(-dt * pcDots->Cfg.Decay) : 1.0f;
+	if (pcFromGrid) {
+		AdvanceTrail(pcDots, pcFromGrid, &pMorph->SourceTrail, fall);
+		pMorph->LiveSource = true;
+	}
+
+	if (pcToGrid == NULL)
+		return;
+
+	AdvanceTrail(pcDots, pcToGrid, &pMorph->TargetTrail, fall);
+
+	for (u16 cell = 0; cell < pcDots->CellsNum; cell++) {
+		if ((pMorph->ToSeen[cell >> 3] & (1u << (cell & 7u))) ||
+			!TrailLevel(&pMorph->TargetTrail, cell))
+			continue;
+
+		pMorph->ToSeen[cell >> 3] |= (u8)(1u << (cell & 7u));
+		if (pMorph->Count < WEUI_GFX_DOTS_PAIRS) {
+			if (!pMorph->LiveSource) {
+				pMorph->Pairs[pMorph->Count++] = (WeUi_Gfx_DotsPair_t){
+					.From  = cell,
+					.To	   = cell,
+					.Flags = 0,
+				};
+			} else if (pMorph->SourceCount > 0) {
+				const u16 srcIdx = (u16)((u32)cell * pMorph->SourceCount / pcDots->CellsNum);
+				WeUi_Gfx_DotsPair_t pair = {
+					.From = pMorph->Sources[srcIdx < pMorph->SourceCount ? srcIdx
+																		 : pMorph->SourceCount - 1],
+					.To	  = cell,
+					.Flags = WEUI_GFX_DOTS_PAIR_SPLIT,
+				};
+				MakePairSignature(&pair, pcDots, pMorph, pMorph->Count,
+								  GET_MAX(1u, pMorph->TargetCount));
+				pMorph->Pairs[pMorph->Count++] = pair;
+			}
+		}
+	}
+}
+
+static void MorphInclude(WeUi_Gfx_ClipRect_t* pBounds, WeUi_Gfx_ClipRect_t box) {
+	if (box.X0 >= box.X1 || box.Y0 >= box.Y1)
+		return;
+	if (pBounds->X0 == pBounds->X1) {
+		*pBounds = box;
+		return;
+	}
+	pBounds->X0 = GET_MIN(pBounds->X0, box.X0);
+	pBounds->Y0 = GET_MIN(pBounds->Y0, box.Y0);
+	pBounds->X1 = GET_MAX(pBounds->X1, box.X1);
+	pBounds->Y1 = GET_MAX(pBounds->Y1, box.Y1);
+}
+
+/* 1. Direct (Elastic Slingshot): particles pull back slightly at launch, shoot straight across,
+ * and overshoot their target before snapping back like a plucked string */
+WeUi_Gfx_PointF_t WeUi_Gfx_Dots_PathDirect(const WeUi_Gfx_DotsFlight_t* pcFlight,
+										   const void* pcContext) {
+	(void)pcContext;
+	const float u	   = pcFlight->LocalTime;
+	const float dx	   = (float)(pcFlight->To.X - pcFlight->From.X);
+	const float dy	   = (float)(pcFlight->To.Y - pcFlight->From.Y);
+	const float spring = -0.38f * pcFlight->Spread * sinf(2.0f * M_PIf * u) * expf(-2.2f * u);
+	return (WeUi_Gfx_PointF_t){
+		dx * spring,
+		dy * spring,
+	};
+}
+
+/* 0. Arc (Coherent Flock Swoop): the entire cloud lifts off as a sweeping bird flock along a
+ * wide parabolic arc around the screen before diving into the new figure */
+WeUi_Gfx_PointF_t WeUi_Gfx_Dots_PathArc(const WeUi_Gfx_DotsFlight_t* pcFlight,
+										const void* pcContext) {
+	(void)pcContext;
+	const float pitch = (float)pcFlight->Config->Pitch;
+	const float dx	  = (float)(pcFlight->To.X - pcFlight->From.X);
+	const float dy	  = (float)(pcFlight->To.Y - pcFlight->From.Y);
+	const float d	  = sqrtf(dx * dx + dy * dy);
+
+	const float minSweep = 5.5f * pitch;
+	const float sweep =
+		pcFlight->Spread * fmaxf(minSweep, fminf(12.0f * pitch, d * 0.95f + minSweep));
+	float nx = -dy;
+	float ny = dx;
+	if (d > 1.0f) {
+		nx /= d;
+		ny /= d;
+	} else {
+		nx = 0.707f;
+		ny = -0.707f;
+	}
+
+	const float arc	 = pcFlight->Curl * sweep * pcFlight->Pulse;
+	const float lift = pcFlight->Spread * (2.6f * pitch * pcFlight->Bulge) * pcFlight->Pulse;
+	return (WeUi_Gfx_PointF_t){
+		nx * arc,
+		ny * arc - lift,
+	};
+}
+
+/* 2. Wave (Figure-8 / Double Sine Ribbon): particles weave in a wide vertical + horizontal
+ * figure-8 wave across the screen */
+WeUi_Gfx_PointF_t WeUi_Gfx_Dots_PathWave(const WeUi_Gfx_DotsFlight_t* pcFlight,
+										 const void* pcContext) {
+	(void)pcContext;
+	const float pitch = (float)pcFlight->Config->Pitch;
+	const float u	  = pcFlight->LocalTime;
+	const float phase = (2.0f * M_PIf) * (1.5f * u + 0.75f * pcFlight->RowShare);
+	const float waveY =
+		pcFlight->Spread * (7.5f * pitch * pcFlight->Bulge) * sinf(phase) * pcFlight->Pulse;
+	const float waveX =
+		pcFlight->Spread * (5.0f * pitch * pcFlight->Curl) * sinf(2.0f * phase) * pcFlight->Pulse;
+	return (WeUi_Gfx_PointF_t){
+		waveX,
+		waveY,
+	};
+}
+
+/* 3. Orbit (Galaxy Vortex): particles spin around the centre of mass by a full 2*pi revolution
+ * plus a pulse-modulated swirl so that at e = 1.0 every dot lands on its exact target angle a1
+ * and radius r1 without any jump or pop-in under the cloud */
+WeUi_Gfx_PointF_t WeUi_Gfx_Dots_PathOrbit(const WeUi_Gfx_DotsFlight_t* pcFlight,
+										  const void* pcContext) {
+	(void)pcContext;
+	const float pitch = (float)pcFlight->Config->Pitch;
+	const float e	  = pcFlight->Phase;
+	const float s	  = pcFlight->Pulse;
+
+	const float fcx = pcFlight->FromCentre.X;
+	const float fcy = pcFlight->FromCentre.Y;
+	const float tcx = pcFlight->ToCentre.X;
+	const float tcy = pcFlight->ToCentre.Y;
+
+	const float fx0 = (float)pcFlight->From.X - fcx;
+	const float fy0 = (float)pcFlight->From.Y - fcy;
+	const float tx1 = (float)pcFlight->To.X - tcx;
+	const float ty1 = (float)pcFlight->To.Y - tcy;
+
+	const float a0 = atan2f(fy0, fx0);
+	const float r0 = sqrtf(fx0 * fx0 + fy0 * fy0);
+	const float a1 = atan2f(ty1, tx1);
+	const float r1 = sqrtf(tx1 * tx1 + ty1 * ty1);
+
+	const float cx		 = fcx + (tcx - fcx) * e;
+	const float cy		 = fcy + (tcy - fcy) * e;
+	const float sign	 = pcFlight->Curl >= 0.0f ? 1.0f : -1.0f;
+	/* Exact 2*pi full turn lands at a1 when e=1; extra spread twist uses s = sin(pi*e) which is 0 at both ends */
+	const float fullTurn = sign * (2.0f * M_PIf);
+	const float da		 = WrapAngle(a1 - a0) + fullTurn;
+	const float ang		 = a0 + da * e + sign * (0.95f * pcFlight->Spread) * s;
+	const float rad = r0 + (r1 - r0) * e + pcFlight->Spread * pcFlight->Bulge * (5.2f * pitch) * s;
+
+	const float x	 = cx + cosf(ang) * rad;
+	const float y	 = cy + sinf(ang) * rad;
+	const float linX = (float)pcFlight->From.X + (float)(pcFlight->To.X - pcFlight->From.X) * e;
+	const float linY = (float)pcFlight->From.Y + (float)(pcFlight->To.Y - pcFlight->From.Y) * e;
+
+	return (WeUi_Gfx_PointF_t){
+		x - linX,
+		y - linY,
+	};
+}
+
+#define DOTS_SHAKE_SECONDS	1.75f
+#define DOTS_STROKE_SECONDS 0.55f
+#define DOTS_TOUCH_RADIUS	3.2f
+
+void WeUi_Gfx_Dots_FieldSetGravity(WeUi_Gfx_DotsField_t* pField, float gx, float gy) {
+	const float len = sqrtf(gx * gx + gy * gy);
+	if (len > 1e-3f) {
+		pField->GravityX = gx / len;
+		pField->GravityY = gy / len;
+	} else {
+		pField->GravityX = 0.0f;
+		pField->GravityY = 1.0f;
+	}
+}
+
+/* On shake: shatter the character and let all pixels crumble and fall down to the bottom of the
+ * display along the IMU gravity vector, pile up at the rim, and then spring back up */
+void WeUi_Gfx_Dots_FieldShake(WeUi_Gfx_DotsField_t* pField, float strength) {
+	if (!(strength > 0.0f))
+		return;
+	if (pField->GravityX == 0.0f && pField->GravityY == 0.0f)
+		pField->GravityY = 1.0f;
+
+	pField->Strength  = GET_MIN(strength, 1.5f);
+	pField->ShakeSeed = pField->ShakeSeed * 1664525u + 1013904223u;
+	pField->ShakeLife = 1.0f;
+
+	const float gx	  = pField->GravityX;
+	const float gy	  = pField->GravityY;
+	const float perpX = -gy;
+	const float perpY = gx;
+	const float power = 180.0f * (0.75f + 0.50f * pField->Strength);
+
+	for (u16 cell = 0; cell < WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX; cell++) {
+		const float r1 = DotHash((u32)cell * 7919u ^ pField->ShakeSeed) - 0.5f;
+		const float r2 = DotHash((u32)cell * 104729u ^ (pField->ShakeSeed + 31u));
+
+		/* Shatter sideways + initial downward drop velocity */
+		const float sideVel = r1 * 2.2f * power;
+		const float downVel = (0.35f + 1.15f * r2) * power;
+
+		pField->VelX[cell] += perpX * sideVel + gx * downVel;
+		pField->VelY[cell] += perpY * sideVel + gy * downVel;
+	}
+	pField->SpringActive = true;
+}
+
+void WeUi_Gfx_Dots_FieldTouch(WeUi_Gfx_DotsField_t* pField, s16 x0, s16 y0, s16 x1, s16 y1) {
+	const float dx		 = (float)x1 - (float)x0;
+	const float dy		 = (float)y1 - (float)y0;
+	const float lengthSq = dx * dx + dy * dy;
+	if (lengthSq < 1.0f)
+		return;
+	pField->Strokes[pField->Next] = (WeUi_Gfx_DotsStroke_t){
+		.Start =
+			{
+				x0,
+				y0,
+			},
+		.End =
+			{
+				x1,
+				y1,
+			},
+		.InvLengthSq = 1.0f / lengthSq,
+		.Life		 = 1.0f,
+	};
+	pField->Next		 = (pField->Next + 1) % WEUI_GFX_DOTS_TOUCH_SEGMENTS;
+	pField->SpringActive = true;
+}
+
+#define DOTS_FIELD_STEP 0.02f
+
+static bool FieldStepOnce(WeUi_Gfx_DotsField_t* pField, const WeUi_Gfx_Dots_t* pcDots, float dt) {
+	if (pField->ShakeLife > 0.0f)
+		pField->ShakeLife = GET_MAX(0.0f, pField->ShakeLife - dt / DOTS_SHAKE_SECONDS);
+
+	bool active		   = pField->ShakeLife > 0.0f;
+	bool strokesActive = false;
+	for (u8 i = 0; i < WEUI_GFX_DOTS_TOUCH_SEGMENTS; i++) {
+		WeUi_Gfx_DotsStroke_t* stroke = &pField->Strokes[i];
+		if (stroke->Life > 0.0f) {
+			stroke->Life = GET_MAX(0.0f, stroke->Life - dt / DOTS_STROKE_SECONDS);
+			active |= stroke->Life > 0.0f;
+		}
+		strokesActive |= stroke->Life > 0.72f;
+	}
+
+	if (!pField->SpringActive && !active)
+		return false;
+
+	if (pField->GravityX == 0.0f && pField->GravityY == 0.0f)
+		pField->GravityY = 1.0f;
+
+	const bool falling	  = pField->ShakeLife > 0.45f;
+	const float gravAccel = falling ? 1150.0f : 0.0f;
+	const float stiffness = falling ? 0.0f : 28.0f;
+	const float damping	  = expf(-dt * (falling ? 1.8f : 8.0f));
+	const float relax	  = expf(-dt * 3.0f);
+	const float gx		  = pField->GravityX;
+	const float gy		  = pField->GravityY;
+
+	const float pitch	 = (float)pcDots->Cfg.Pitch;
+	const float radius	 = DOTS_TOUCH_RADIUS * pitch;
+	const float radiusSq = radius * radius;
+	const bool rimActive = pField->ShakeLife > 0.35f;
+	const float panelW	 = (float)pcDots->Cfg.Columns * pitch;
+	const float panelH	 = (float)pcDots->Cfg.Rows * pitch;
+	const float centreX	 = (float)pcDots->OriginX + panelW * 0.5f;
+	const float centreY	 = (float)pcDots->OriginY + panelH * 0.5f;
+
+	bool stillMoving = false;
+	for (u16 cell = 0; cell < pcDots->CellsNum; cell++) {
+		float ox = pField->OffsetX[cell];
+		float oy = pField->OffsetY[cell];
+		float vx = pField->VelX[cell];
+		float vy = pField->VelY[cell];
+
+		const WeUi_Gfx_Point_t centre = CellCentre(pcDots, cell);
+		const float px				  = (float)centre.X + ox;
+		const float py				  = (float)centre.Y + oy;
+
+		if (strokesActive)
+			for (u8 i = 0; i < WEUI_GFX_DOTS_TOUCH_SEGMENTS; i++) {
+				const WeUi_Gfx_DotsStroke_t* stroke = &pField->Strokes[i];
+				if (stroke->Life <= 0.72f)
+					continue;
+
+				const float dx	   = (float)(stroke->End.X - stroke->Start.X);
+				const float dy	   = (float)(stroke->End.Y - stroke->Start.Y);
+				const float sx	   = px - (float)stroke->Start.X;
+				const float sy	   = py - (float)stroke->Start.Y;
+				const float proj   = (sx * dx + sy * dy) * stroke->InvLengthSq;
+				const float t	   = Clamp01(proj);
+				const float rx	   = sx - t * dx;
+				const float ry	   = sy - t * dy;
+				const float distSq = rx * rx + ry * ry;
+				if (distSq >= radiusSq)
+					continue;
+
+				const float dist	= sqrtf(distSq) + 0.5f;
+				const float falloff = 1.0f - distSq / radiusSq;
+				const float weight	= falloff * falloff * (stroke->Life - 0.72f) * 3.5f;
+				const float jitter	= (DotHash((u32)cell * 131u + i) - 0.5f) * pitch * 0.8f;
+
+				const float pushX = (rx / dist) * (1.8f * pitch) + dx * 0.45f + jitter;
+				const float pushY = (ry / dist) * (1.8f * pitch) + dy * 0.45f - jitter;
+
+				ox += weight * pushX * 0.35f;
+				oy += weight * pushY * 0.35f;
+				vx += weight * pushX * 6.5f;
+				vy += weight * pushY * 6.5f;
+				pField->SpringActive = true;
+			}
+
+		if (rimActive) {
+			const float rxp		  = px - centreX;
+			const float ryp		  = py - centreY;
+			const float distSq	  = rxp * rxp + ryp * ryp;
+			/* Per-dot pile depth near the bottom rim so fallen pcDots form a multi-layered heap */
+			const float pileLayer = DotHash((u32)cell * 40503u ^ pField->ShakeSeed);
+			const float maxRad	  = panelW * (0.36f + 0.11f * pileLayer);
+
+			if (distSq > maxRad * maxRad) {
+				const float dist = sqrtf(distSq);
+				const float nx	 = rxp / dist;
+				const float ny	 = ryp / dist;
+				const float over = dist - maxRad;
+
+				ox -= nx * over;
+				oy -= ny * over;
+
+				const float vn = vx * nx + vy * ny;
+				if (vn > 0.0f) {
+					vx = (vx - 1.32f * vn * nx) * 0.65f;
+					vy = (vy - 1.32f * vn * ny) * 0.65f;
+				}
+			}
+		}
+
+		if (!falling && ox == 0.0f && oy == 0.0f && vx == 0.0f && vy == 0.0f)
+			continue;
+
+		if (falling) {
+			const float weight =
+				0.75f + 0.55f * DotHash((u32)cell * 2654435761u ^ pField->ShakeSeed);
+			vx = (vx + gx * gravAccel * weight * dt) * damping;
+			vy = (vy + gy * gravAccel * weight * dt) * damping;
+		} else {
+			const float distSq	  = ox * ox + oy * oy;
+			const float rankStiff = 0.80f + 0.45f * DotHash((u32)cell * 977u);
+			const float nonLinearK =
+				stiffness * rankStiff * (0.75f + 0.90f * distSq / (distSq + 400.0f));
+			const float curlK = 0.20f * nonLinearK * ((cell & 1u) ? 1.0f : -1.0f) *
+								(pField->ShakeLife > 0.0f ? pField->ShakeLife * 2.0f : 0.0f);
+
+			vx = (vx - (nonLinearK * ox - curlK * oy) * dt) * damping;
+			vy = (vy - (nonLinearK * oy + curlK * ox) * dt) * damping;
+		}
+
+		ox += vx * dt;
+		oy += vy * dt;
+
+		/* Explicit damping leaves a slow mode near rest: relax the offset as well, so a
+		 * touched or shaken light comes to rest instead of ringing for seconds */
+		if (!falling) {
+			ox *= relax;
+			oy *= relax;
+			vx *= relax;
+			vy *= relax;
+		}
+
+		if (!falling && ox * ox + oy * oy < 0.15f && vx * vx + vy * vy < 1.5f) {
+			ox = oy = vx = vy = 0.0f;
+		} else {
+			stillMoving = true;
+		}
+
+		pField->OffsetX[cell] = ox;
+		pField->OffsetY[cell] = oy;
+		pField->VelX[cell]	  = vx;
+		pField->VelY[cell]	  = vy;
+	}
+
+	pField->SpringActive = stillMoving;
+	return active || stillMoving;
+}
+
+bool WeUi_Gfx_Dots_FieldStep(WeUi_Gfx_DotsField_t* pField, const WeUi_Gfx_Dots_t* pcDots,
+							 float dt) {
+	if (!pField || !pcDots)
+		return false;
+
+	bool active = pField->SpringActive;
+	if (!(dt > 0.0f))
+		return active || pField->ShakeLife > 0.0f;
+
+	while (dt > 0.0f) {
+		const float step = GET_MIN(dt, DOTS_FIELD_STEP);
+		dt -= step;
+		if (!FieldStepOnce(pField, pcDots, step)) {
+			active = false;
+			break;
+		}
+		active = true;
+	}
+
+	return active;
+}
+
+static WeUi_Gfx_PointF_t FieldOffset(const WeUi_Gfx_DotsField_t* pcField, u16 cell) {
+	const u16 safeCell = cell < WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX ? cell : 0;
+	return (WeUi_Gfx_PointF_t){
+		pcField->OffsetX[safeCell],
+		pcField->OffsetY[safeCell],
+	};
+}
+
+RET_STATE_t WeUi_Gfx_Dots_MorphFrameWith(WeUi_Gfx_Dots_t* pDots, WeUi_Gfx_DotsMorph_t* pMorph,
+										 u8 progress, const WeUi_Gfx_DotsMotion_t* pcMotion,
+										 const WeUi_Gfx_Target_t* pcTarget,
+										 WeUi_Gfx_ClipRect_t* pRects, u8 max, u8* pNum) {
+	if (!pDots || !pMorph || !pcTarget || !pcTarget->pBuf || !pRects || !max || !pNum ||
+		(pcTarget->Format != WEUI_GFX_TARGET_RGB565 &&
+		 pcTarget->Format != WEUI_GFX_TARGET_RGB565_BE))
+		return RET_STATE_ERR_PARAM;
+	*pNum = 0;
+	if (!pMorph->Started) {
+		if (!progress && !pMorph->LiveSource && !(pcMotion && pcMotion->Field))
+			return RET_STATE_SUCCESS;
+		for (u16 i = 0; i < pDots->CellsNum; i++) {
+			if (!pDots->Drawn[i] || pDots->Drawn[i] > WEUI_GFX_DOTS_LEVEL_MAX)
+				continue;
+			WeUi_Gfx_Point_t pt = CellCentre(pDots, i);
+			MorphInclude(&pMorph->Previous,
+						 WeUi_Gfx_Dots_BoxOf(pcTarget, pt.X, pt.Y, pDots->Cfg.DotBright));
+		}
+		pMorph->Started = true;
+	}
+
+	WeUi_Gfx_ClipRect_t damage = pMorph->Previous;
+	for (s16 y = damage.Y0; y < damage.Y1; y++) {
+		u16* row = (u16*)pcTarget->pBuf + (u32)(y - pcTarget->Rect.Y0) * pcTarget->Stride +
+				   (damage.X0 - pcTarget->Rect.X0);
+		memset(row, 0, (size_t)(damage.X1 - damage.X0) * sizeof(*row));
+	}
+	pMorph->Previous = (WeUi_Gfx_ClipRect_t){0};
+	const bool be	 = pcTarget->Format == WEUI_GFX_TARGET_RGB565_BE;
+
+	if (progress == 255 && !(pcMotion && pcMotion->Field)) {
+		for (u16 cell = 0; cell < pDots->CellsNum; cell++) {
+			const u8 level	   = TrailLevel(&pMorph->TargetTrail, cell);
+			pDots->Drawn[cell] = level;
+			if (!level)
+				continue;
+
+			const WeUi_Gfx_Point_t centre = CellCentre(pDots, cell);
+			const u8 size = level >= pDots->Cfg.BrightAt ? pDots->Cfg.DotBright : pDots->Cfg.Dot;
+			u16 shades[WEUI_GFX_DOTS_COVER_MAX + 1];
+			WeUi_Gfx_Dots_Shades(shades, pMorph->TargetTrail.Colour[cell], level, be);
+			WeUi_Gfx_Dots_Box(pcTarget, centre.X - size / 2, centre.Y - size / 2, size, shades,
+							  pDots->Mask[size == pDots->Cfg.DotBright]);
+			MorphInclude(&pMorph->Previous,
+						 WeUi_Gfx_Dots_BoxOf(pcTarget, centre.X, centre.Y, size));
+		}
+
+		memcpy(pDots->Heat, pMorph->TargetTrail.Heat,
+			   (size_t)pDots->CellsNum * sizeof(pDots->Heat[0]));
+		memcpy(pDots->Colour, pMorph->TargetTrail.Colour,
+			   (size_t)pDots->CellsNum * sizeof(pDots->Colour[0]));
+
+		MorphInclude(&damage, pMorph->Previous);
+		if (damage.X0 < damage.X1) {
+			pRects[0] = damage;
+			*pNum	  = 1;
+		}
+		return RET_STATE_SUCCESS;
+	}
+
+	const WeUi_Gfx_Point_t centre = {
+		pDots->OriginX + pDots->Cfg.Columns * pDots->Cfg.Pitch / 2,
+		pDots->OriginY + pDots->Cfg.Rows * pDots->Cfg.Pitch / 2,
+	};
+	const WeUi_Gfx_PointF_t fromCentrePx = {
+		(float)pDots->OriginX + (pMorph->SourceCentre.X + 0.5f) * (float)pDots->Cfg.Pitch,
+		(float)pDots->OriginY + (pMorph->SourceCentre.Y + 0.5f) * (float)pDots->Cfg.Pitch,
+	};
+	const WeUi_Gfx_PointF_t toCentrePx = {
+		(float)pDots->OriginX + (pMorph->TargetCentre.X + 0.5f) * (float)pDots->Cfg.Pitch,
+		(float)pDots->OriginY + (pMorph->TargetCentre.Y + 0.5f) * (float)pDots->Cfg.Pitch,
+	};
+
+	const float stagger	 = pcMotion ? GET_MAX(0.0f, GET_MIN(0.85f, pcMotion->Stagger)) : 0.0f;
+	const float maxDelay = stagger * 255.0f;
+	const float span	 = GET_MAX(1.0f, 255.0f - maxDelay);
+	const float spread =
+		(pcMotion && pcMotion->Spread > 0.0f) ? GET_MIN(pcMotion->Spread, 2.5f) : 1.0f;
+
+	for (u16 i = 0; i < pMorph->Count; i++) {
+		const WeUi_Gfx_DotsPair_t pair = pMorph->Pairs[i];
+		const bool isSplit			   = (pair.Flags & WEUI_GFX_DOTS_PAIR_SPLIT) != 0;
+		const bool isMerge			   = (pair.Flags & WEUI_GFX_DOTS_PAIR_MERGE) != 0;
+		const u16 sourceCell		   = pair.From != WEUI_GFX_DOTS_CELL_NONE ? pair.From : pair.To;
+		const u16 targetCell		   = pair.To != WEUI_GFX_DOTS_CELL_NONE ? pair.To : sourceCell;
+
+		const u8 srcLvlRaw	 = TrailLevel(&pMorph->SourceTrail, sourceCell);
+		const u8 dstLvlRaw	 = TrailLevel(&pMorph->TargetTrail, targetCell);
+		/* Never copy source brightness or colour into an unlit pcTarget cell: if dstLvlRaw is 0
+		 * or this is a merging extra dot, it must fade to 0 at landing so no old colour remains */
+		const u8 sourceLevel = isSplit ? 0 : srcLvlRaw;
+		const u8 targetLevel = isMerge ? 0 : dstLvlRaw;
+
+		const u16 sourceColour = srcLvlRaw ? pMorph->SourceTrail.Colour[sourceCell]
+										   : pMorph->TargetTrail.Colour[targetCell];
+		const u16 targetColour = dstLvlRaw ? pMorph->TargetTrail.Colour[targetCell]
+										   : pMorph->SourceTrail.Colour[sourceCell];
+
+		const float delay = maxDelay * ((float)pair.Delay / 255.0f);
+		const float u	  = Clamp01(((float)progress - delay) / span);
+		const float tail  = 1.0f - u;
+		/* Steep quintic S-spring: slow tension at launch, fast mid-flight snap, long exponential brake */
+		const float u2	  = u * u;
+		const float t2	  = tail * tail;
+		const float e	  = u < 0.5f ? 16.0f * u2 * u2 * u : 1.0f - 16.0f * t2 * t2 * tail;
+		const float pulse = sinf(M_PIf * e);
+
+		const float baseLevel = (float)sourceLevel + (float)(targetLevel - sourceLevel) * e;
+		const float boosted	  = baseLevel * (1.0f + 0.25f * pulse);
+		const u8 level		  = (u8)GET_MIN((float)WEUI_GFX_DOTS_LEVEL_MAX, boosted + 0.5f);
+		if (!level)
+			continue;
+
+		const u8 mix				= !srcLvlRaw ? 255 : (!dstLvlRaw ? 0 : (u8)(255.0f * e + 0.5f));
+		const WeUi_Gfx_Point_t from = CellCentre(pDots, sourceCell);
+		const WeUi_Gfx_Point_t to	= CellCentre(pDots, targetCell);
+		WeUi_Gfx_PointF_t pos		= {
+			(float)from.X + (float)(to.X - from.X) * e,
+			(float)from.Y + (float)(to.Y - from.Y) * e,
+		};
+
+		if (e > 0.0f && e < 1.0f) {
+			const WeUi_Gfx_DotsFlight_t flight = {
+				.From		= from,
+				.To			= to,
+				.FromCentre = fromCentrePx,
+				.ToCentre	= toCentrePx,
+				.SourceCell = sourceCell,
+				.TargetCell = targetCell,
+				.Phase		= e,
+				.LocalTime	= u,
+				.Progress	= (float)progress / 255.0f,
+				.Pulse		= pulse,
+				.Spread		= spread,
+				.Curl		= (float)pair.Curl / 127.0f,
+				.Bulge		= 0.6f + 0.8f * ((float)pair.Bulge / 255.0f),
+				.ColumnShare =
+					((float)(targetCell % pDots->Cfg.Columns) + 0.5f) / pDots->Cfg.Columns,
+				.RowShare = ((float)(targetCell / pDots->Cfg.Columns) + 0.5f) / pDots->Cfg.Rows,
+				.Centre	  = centre,
+				.Config	  = &pDots->Cfg,
+			};
+			WeUi_Gfx_DotsPath_t path =
+				pcMotion && pcMotion->Path ? pcMotion->Path : WeUi_Gfx_Dots_PathArc;
+			WeUi_Gfx_PointF_t offset = path(&flight, pcMotion ? pcMotion->Context : NULL);
+			pos.X += offset.X;
+			pos.Y += offset.Y;
+		}
+		if (pcMotion && pcMotion->Field) {
+			WeUi_Gfx_PointF_t offset = FieldOffset(pcMotion->Field, targetCell);
+			pos.X += offset.X;
+			pos.Y += offset.Y;
+		}
+		const float margin = pDots->Cfg.DotBright;
+		if (!(pos.X >= pcTarget->Rect.X0 - margin && pos.X < pcTarget->Rect.X1 + margin &&
+			  pos.Y >= pcTarget->Rect.Y0 - margin && pos.Y < pcTarget->Rect.Y1 + margin))
+			continue;
+		const s16 x = (s16)lroundf(pos.X), y = (s16)lroundf(pos.Y);
+		const u8 size = level >= pDots->Cfg.BrightAt ? pDots->Cfg.DotBright : pDots->Cfg.Dot;
+		u16 shades[WEUI_GFX_DOTS_COVER_MAX + 1];
+		WeUi_Gfx_Dots_Shades(shades, WeUi_Gfx_Dots_Mix(sourceColour, targetColour, mix), level, be);
+		WeUi_Gfx_Dots_Box(pcTarget, x - size / 2, y - size / 2, size, shades,
+						  pDots->Mask[size == pDots->Cfg.DotBright]);
+		MorphInclude(&pMorph->Previous, WeUi_Gfx_Dots_BoxOf(pcTarget, x, y, size));
+	}
+	MorphInclude(&damage, pMorph->Previous);
+	if (damage.X0 < damage.X1) {
+		pRects[0] = damage;
+		*pNum	  = 1;
+	}
+
+	if (progress == 255) {
+		memcpy(pDots->Heat, pMorph->TargetTrail.Heat,
+			   (size_t)pDots->CellsNum * sizeof(pDots->Heat[0]));
+		memcpy(pDots->Colour, pMorph->TargetTrail.Colour,
+			   (size_t)pDots->CellsNum * sizeof(pDots->Colour[0]));
+		for (u16 i = 0; i < pDots->CellsNum; i++)
+			pDots->Drawn[i] = TrailLevel(&pMorph->TargetTrail, i);
+	}
+	return RET_STATE_SUCCESS;
+}
+
+RET_STATE_t WeUi_Gfx_Dots_MorphFrame(WeUi_Gfx_Dots_t* pDots, WeUi_Gfx_DotsMorph_t* pMorph,
+									 u8 progress, const WeUi_Gfx_Target_t* pcTarget,
+									 WeUi_Gfx_ClipRect_t* pRects, u8 max, u8* pNum) {
+	return WeUi_Gfx_Dots_MorphFrameWith(pDots, pMorph, progress, NULL, pcTarget, pRects, max, pNum);
+}
+
+#endif /* WEUI_USE_COMPONENT__MORPH */
 
 #endif /* WEUI_USE_COMPONENT__DOTS */

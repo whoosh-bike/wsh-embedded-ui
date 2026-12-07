@@ -1,7 +1,5 @@
 #include "weui_gfx_font.h"
 
-#include <string.h>
-
 #if WEUI_USE_COMPONENT__FONT
 
 /* The pack is built little-endian and read in place: the masks are where the linker put them */
@@ -33,13 +31,13 @@ static u16 WeUi_Gfx_Font_Shade(WeUi_Gfx_Color_t colour, u8 share) {
 
 static u16 WeUi_Gfx_Font_Blend(u16 under, WeUi_Gfx_Color_t colour, u8 share) {
 	const u32 rest = 255u - share;
-	const u32 red  = (((u32)(under >> 11) & 0x1Fu) * 255u / 31u * rest + (u32)colour.R * share) /
-					255u;
-	const u32 green = (((u32)(under >> 5) & 0x3Fu) * 255u / 63u * rest +
-					   WeUi_Gfx_Font_Green(colour) * share) /
-					  255u;
-	const u32 blue = (((u32)under & 0x1Fu) * 255u / 31u * rest + WeUi_Gfx_Font_Blue(colour) * share) /
-					 255u;
+	const u32 red =
+		(((u32)(under >> 11) & 0x1Fu) * 255u / 31u * rest + (u32)colour.R * share) / 255u;
+	const u32 green =
+		(((u32)(under >> 5) & 0x3Fu) * 255u / 63u * rest + WeUi_Gfx_Font_Green(colour) * share) /
+		255u;
+	const u32 blue =
+		(((u32)under & 0x1Fu) * 255u / 31u * rest + WeUi_Gfx_Font_Blue(colour) * share) / 255u;
 	return (u16)(((red * 31u / 255u) << 11) | ((green * 63u / 255u) << 5) | (blue * 31u / 255u));
 }
 
@@ -64,8 +62,8 @@ RET_STATE_t WeUi_Gfx_Font_Load(WeUi_Gfx_Font_t* pFont, const void* pPack, size_t
 		return RET_STATE_ERR_PARAM;
 
 	const size_t records = (size_t)pcHead->Glyphs * sizeof(WeUi_Gfx_FontGlyph_t);
-	const size_t wanted	 = sizeof(WeUi_Gfx_Font_Head_t) + records + pcHead->BitsSize +
-						   pcHead->ExtSize;
+	const size_t wanted =
+		sizeof(WeUi_Gfx_Font_Head_t) + records + pcHead->BitsSize + pcHead->ExtSize;
 	if (wanted != size)
 		return RET_STATE_ERR_PARAM;
 
@@ -114,9 +112,9 @@ u16 WeUi_Gfx_Font_Advance(const WeUi_Gfx_Font_t* pcFont, u32 code) {
 
 u32 WeUi_Gfx_Font_Utf8(const char** ppText) {
 	const u8* pcAt = (const u8*)*ppText;
-	const u8 lead   = pcAt[0];
-	u32 length		= 1;
-	u32 code		= lead;
+	const u8 lead  = pcAt[0];
+	u32 length	   = 1;
+	u32 code	   = lead;
 
 	if (lead >= 0xF0) {
 		length = 4;
@@ -163,37 +161,36 @@ static RET_STATE_t WeUi_Gfx_Font_DrawGrown(const WeUi_Gfx_Font_t* pcFont,
 	const WeUi_Gfx_ClipRect_t* pcRect = &pcTarget->Rect;
 	const s16 left					  = (s16)(x + pcGlyph->Ox * scale);
 	const s16 top					  = (s16)(y + pcGlyph->Oy * scale);
-	const s16 from = GET_MAX(left, pcRect->X0);
-	const s16 to   = GET_MIN((s16)(left + pcGlyph->W * scale), pcRect->X1);
-	const s16 up   = GET_MAX(top, pcRect->Y0);
-	const s16 down = GET_MIN((s16)(top + pcGlyph->H * scale), pcRect->Y1);
+	const s16 from					  = GET_MAX(left, pcRect->X0);
+	const s16 to					  = GET_MIN((s16)(left + pcGlyph->W * scale), pcRect->X1);
+	const s16 up					  = GET_MAX(top, pcRect->Y0);
+	const s16 down					  = GET_MIN((s16)(top + pcGlyph->H * scale), pcRect->Y1);
 
 	for (s16 py = up; py < down; py++) {
-		u16* pPixel = pcTarget->pBuf + (u32)(py - pcRect->Y0) * pcTarget->Stride +
-					  (u32)(from - pcRect->X0);
+		u16* pPixel =
+			pcTarget->pBuf + (u32)(py - pcRect->Y0) * pcTarget->Stride + (u32)(from - pcRect->X0);
 		for (s16 px = from; px < to; px++, pPixel++) {
 			/* The block stays a block: the mask's own levels are what softens the edge */
 			const u8 level = WeUi_Gfx_Font_Level(pcFont, pcGlyph, (s16)((px - left) / scale),
-												(s16)((py - top) / scale));
+												 (s16)((py - top) / scale));
 			if (level == 0)
 				continue;
 			const u8 share = (u8)((u32)level * alpha / 15u);
 			*pPixel		   = WeUi_Gfx_Font_Store(
-				  pcTarget, WeUi_Gfx_Font_Blend(WeUi_Gfx_Font_Read(pcTarget, *pPixel), colour, share));
+				pcTarget,
+				WeUi_Gfx_Font_Blend(WeUi_Gfx_Font_Read(pcTarget, *pPixel), colour, share));
 		}
 	}
 	return RET_STATE_SUCCESS;
 }
 
-RET_STATE_t WeUi_Gfx_Font_Draw(const WeUi_Gfx_Font_t* pcFont,
-							   const WeUi_Gfx_FontGlyph_t* pcGlyph,
+RET_STATE_t WeUi_Gfx_Font_Draw(const WeUi_Gfx_Font_t* pcFont, const WeUi_Gfx_FontGlyph_t* pcGlyph,
 							   const WeUi_Gfx_Target_t* pcTarget, s16 x, s16 y,
 							   WeUi_Gfx_Color_t colour, u8 alpha, bool onBlack) {
 	if (pcFont == NULL || pcGlyph == NULL || pcTarget == NULL || pcTarget->pBuf == NULL ||
 		(pcTarget->Format != WEUI_GFX_TARGET_RGB565 &&
 		 pcTarget->Format != WEUI_GFX_TARGET_RGB565_BE) ||
-		alpha == 0 || pcGlyph->W <= 0 ||
-		pcGlyph->H <= 0)
+		alpha == 0 || pcGlyph->W <= 0 || pcGlyph->H <= 0)
 		return RET_STATE_ERR_PARAM;
 
 	if (pcFont->Scale > 1)
@@ -211,9 +208,9 @@ RET_STATE_t WeUi_Gfx_Font_Draw(const WeUi_Gfx_Font_t* pcFont,
 	for (u32 level = 0; level < 16; level++)
 		shades[level] = WeUi_Gfx_Font_Shade(colour, (u8)(level * alpha / 15u));
 
-	const u32 fg	= ((u32)colour.R >> 3) << 11 | (WeUi_Gfx_Font_Green(colour) >> 2) << 5 |
-				   (WeUi_Gfx_Font_Blue(colour) >> 3);
-	const u32 fg32	= (fg | (fg << 16)) & 0x07E0F81Fu;
+	const u32 fg   = ((u32)colour.R >> 3) << 11 | (WeUi_Gfx_Font_Green(colour) >> 2) << 5 |
+					 (WeUi_Gfx_Font_Blue(colour) >> 3);
+	const u32 fg32 = (fg | (fg << 16)) & 0x07E0F81Fu;
 
 	for (s16 row = 0; row < pcGlyph->H; row++) {
 		const s16 py = (s16)(top + row);
@@ -231,8 +228,8 @@ RET_STATE_t WeUi_Gfx_Font_Draw(const WeUi_Gfx_Font_t* pcFont,
 
 		/* The rows are one continuous stream of nibbles: no byte padding between them */
 		const u8* pcBits = &pcFont->pBits[pcGlyph->BitsAt];
-		u16* pPixel		 = pcTarget->pBuf + (u32)(py - pcRect->Y0) * pcTarget->Stride +
-					  (u32)(from - pcRect->X0);
+		u16* pPixel =
+			pcTarget->pBuf + (u32)(py - pcRect->Y0) * pcTarget->Stride + (u32)(from - pcRect->X0);
 		for (s16 px = from; px < to; px++, pPixel++) {
 			const u32 at	= (u32)row * (u32)pcGlyph->W + (u32)(px - left);
 			const u8 packed = pcBits[at >> 1];
@@ -276,7 +273,7 @@ RET_STATE_t WeUi_Gfx_Font_DrawTurned(const WeUi_Gfx_Font_t* pcFont,
 	const float scale = (float)(pcFont->Scale ? pcFont->Scale : 1);
 	const float left  = x + (float)pcGlyph->Ox * scale;
 	const float top	  = y + (float)pcGlyph->Oy * scale;
-	const float w	  = (float)pcGlyph->W * scale, h = (float)pcGlyph->H * scale;
+	const float w = (float)pcGlyph->W * scale, h = (float)pcGlyph->H * scale;
 
 	/* The turned box: the four corners about the centre, the box round them */
 	float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
@@ -285,19 +282,19 @@ RET_STATE_t WeUi_Gfx_Font_DrawTurned(const WeUi_Gfx_Font_t* pcFont,
 	for (u32 i = 0; i < 4; i++) {
 		const float dx = cx4[i] - cx, dy = cy4[i] - cy;
 		const float rx = cx + dx * cos - dy * sin, ry = cy + dx * sin + dy * cos;
-		x0			   = GET_MIN(x0, rx), x1 = GET_MAX(x1, rx);
-		y0			   = GET_MIN(y0, ry), y1 = GET_MAX(y1, ry);
+		x0 = GET_MIN(x0, rx), x1 = GET_MAX(x1, rx);
+		y0 = GET_MIN(y0, ry), y1 = GET_MAX(y1, ry);
 	}
 
 	const WeUi_Gfx_ClipRect_t* pcRect = &pcTarget->Rect;
-	const s16 from = (s16)GET_MAX((s16)(x0 - 1), pcRect->X0);
-	const s16 to   = (s16)GET_MIN((s16)(x1 + 2), pcRect->X1);
-	const s16 up   = (s16)GET_MAX((s16)(y0 - 1), pcRect->Y0);
-	const s16 down = (s16)GET_MIN((s16)(y1 + 2), pcRect->Y1);
+	const s16 from					  = (s16)GET_MAX((s16)(x0 - 1), pcRect->X0);
+	const s16 to					  = (s16)GET_MIN((s16)(x1 + 2), pcRect->X1);
+	const s16 up					  = (s16)GET_MAX((s16)(y0 - 1), pcRect->Y0);
+	const s16 down					  = (s16)GET_MIN((s16)(y1 + 2), pcRect->Y1);
 
 	for (s16 py = up; py < down; py++) {
-		u16* pPixel = pcTarget->pBuf + (u32)(py - pcRect->Y0) * pcTarget->Stride +
-					  (u32)(from - pcRect->X0);
+		u16* pPixel =
+			pcTarget->pBuf + (u32)(py - pcRect->Y0) * pcTarget->Stride + (u32)(from - pcRect->X0);
 		for (s16 px = from; px < to; px++, pPixel++) {
 			/* Back to the glyph's own frame: about the centre the other way */
 			const float dx = (float)px + 0.5f - cx, dy = (float)py + 0.5f - cy;
@@ -307,13 +304,14 @@ RET_STATE_t WeUi_Gfx_Font_DrawTurned(const WeUi_Gfx_Font_t* pcFont,
 				continue;
 
 			/* A turned glyph is sampled the same way: the pixels keep their shape */
-			const u8 level =
-				WeUi_Gfx_Font_Level(pcFont, pcGlyph, (s16)floorf(sx + 0.5f), (s16)floorf(sy + 0.5f));
+			const u8 level = WeUi_Gfx_Font_Level(pcFont, pcGlyph, (s16)floorf(sx + 0.5f),
+												 (s16)floorf(sy + 0.5f));
 			if (level == 0)
 				continue;
 			const u8 share = (u8)((u32)level * alpha / 15u);
 			*pPixel		   = WeUi_Gfx_Font_Store(
-				  pcTarget, WeUi_Gfx_Font_Blend(WeUi_Gfx_Font_Read(pcTarget, *pPixel), colour, share));
+				pcTarget,
+				WeUi_Gfx_Font_Blend(WeUi_Gfx_Font_Read(pcTarget, *pPixel), colour, share));
 		}
 	}
 	return RET_STATE_SUCCESS;
@@ -407,8 +405,8 @@ static const char* WeUi_Gfx_FontText_LineEnd(const WeUi_Gfx_Font_t* pcFont, cons
 }
 
 static u16 WeUi_Gfx_FontText_CountLines(const WeUi_Gfx_FontTextBox_t* pcBox,
-										const WeUi_Gfx_Font_t* pcFont, const char* pcText,
-										s16 top, bool column) {
+										const WeUi_Gfx_Font_t* pcFont, const char* pcText, s16 top,
+										bool column) {
 	u16 lines		 = 0;
 	const char* pcAt = pcText;
 	while (*pcAt) {
@@ -464,10 +462,10 @@ static u16 WeUi_Gfx_FontText_PlaceLine(WeUi_Gfx_FontText_t* pText, const WeUi_Gf
 	bool inside		 = false;
 
 	while (pcAt < pcEnd && at < WEUI_GFX_FONT_TEXT_GLYPHS_MAX) {
-		const u32 code			= WeUi_Gfx_Font_Utf8(&pcAt);
-		pText->Glyphs[at].Code	= code;
-		pText->Glyphs[at].X		= (s16)lroundf(pen);
-		pText->Glyphs[at].Y		= y;
+		const u32 code		   = WeUi_Gfx_Font_Utf8(&pcAt);
+		pText->Glyphs[at].Code = code;
+		pText->Glyphs[at].X	   = (s16)lroundf(pen);
+		pText->Glyphs[at].Y	   = y;
 
 		if (code == ' ') {
 			inside = false;
@@ -691,8 +689,8 @@ void WeUi_Gfx_FontText_Tick(WeUi_Gfx_FontText_t* pText, WEUI_GFX_FONT_TEXT_PACE_
 	}
 
 	pText->WallUs += dt;
-	pText->ClockUs += pace == WEUI_GFX_FONT_TEXT_PACE_HURRY ? step * WEUI_GFX_FONT_TEXT_HURRY_MUL
-															 : step;
+	pText->ClockUs +=
+		pace == WEUI_GFX_FONT_TEXT_PACE_HURRY ? step * WEUI_GFX_FONT_TEXT_HURRY_MUL : step;
 	if (pText->ClockUs >= pText->DoneUs && pText->DoneWallUs == 0)
 		pText->DoneWallUs = nowUs;
 	if (pText->ClockUs > pText->DoneUs)
@@ -731,8 +729,9 @@ float WeUi_Gfx_FontText_DimShare(const WeUi_Gfx_FontText_t* pcText) {
 	return WeUi_Gfx_FontText_BlockShare(pcText);
 }
 
-static WeUi_Gfx_Color_t WeUi_Gfx_FontText_MixCol(WeUi_Gfx_Color_t a, WeUi_Gfx_Color_t b, u8 shareB) {
-	const u32 inv = 255u - shareB;
+static WeUi_Gfx_Color_t WeUi_Gfx_FontText_MixCol(WeUi_Gfx_Color_t a, WeUi_Gfx_Color_t b,
+												 u8 shareB) {
+	const u32 inv		 = 255u - shareB;
 	WeUi_Gfx_Color_t out = {
 		.R = (u8)(((u32)a.R * inv + (u32)b.R * shareB) / 255u),
 #if defined(WEUI_LIB_COLOR_SCHEME__RGB)
@@ -765,8 +764,7 @@ bool WeUi_Gfx_FontText_GlyphAt(const WeUi_Gfx_FontText_t* pcText, u16 idx, WeUi_
 		const float middle =
 			idx >= pcText->TitleNum
 				? (float)pcText->Box.Height / 2.0f +
-					  (float)(pcG->Y - pcText->Glyphs[pcText->TitleNum].Y) -
-					  (float)pcText->Scroll
+					  (float)(pcG->Y - pcText->Glyphs[pcText->TitleNum].Y) - (float)pcText->Scroll
 				: (float)pcG->Y + (float)pcFont->Line / 2.0f - (float)pcText->Scroll;
 		const float above = GET_MAX(0.0f, (float)pcText->Box.Height / 2.0f - middle);
 		const float share = 1.0f - above / ((float)WEUI_GFX_FONT_TEXT_FADE_ROWS * step);
@@ -807,7 +805,7 @@ bool WeUi_Gfx_FontText_GlyphAt(const WeUi_Gfx_FontText_t* pcText, u16 idx, WeUi_
 		if (held >= pcText->Box.HoldUs)
 			return false;
 		if (held > start) {
-			const u32 rem  = (u32)((pcText->Box.HoldUs - held) * 255u / WEUI_GFX_FONT_TEXT_OUTRO_US);
+			const u32 rem = (u32)((pcText->Box.HoldUs - held) * 255u / WEUI_GFX_FONT_TEXT_OUTRO_US);
 			const u32 outA = rem * rem * (765u - 2u * rem) / (255u * 255u);
 			alpha		   = (u8)((u32)alpha * outA / 255u);
 			dy			   = (s16)(dy - (s16)((255u - outA) * 4u / 255u));
