@@ -114,7 +114,7 @@ RET_STATE_t WeUi_Gfx_Dots_Init(WeUi_Gfx_Dots_t* pDots, const WeUi_Gfx_DotsCfg_t*
 /** @brief Nothing lit, no trail, every cell drawn again: the frame the caller has is new */
 void WeUi_Gfx_Dots_Reset(WeUi_Gfx_Dots_t* pDots);
 
-/** @brief The decay that empties a cell's trail in `seconds`: 0 keeps it forever */
+/** @brief The decay that empties a cell's trail in `seconds`: `0` turns the trail off */
 float WeUi_Gfx_Dots_TrailDecay(float seconds);
 
 /**

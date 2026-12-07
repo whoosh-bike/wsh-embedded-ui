@@ -257,7 +257,7 @@ void WeUi_Gfx_Dots_Reset(WeUi_Gfx_Dots_t* pDots) {
 
 float WeUi_Gfx_Dots_TrailDecay(float seconds) {
 	/* A cell's level rounds to zero at a thirtieth of its heat, so the whole fall is ln(30) */
-	return seconds > 0.0f ? logf(30.0f) / seconds : 0.0f;
+	return seconds > 0.0f ? logf(30.0f) / seconds : 1000.0f;
 }
 
 static u8 AdvanceLight(const WeUi_Gfx_Dots_t* dots, u16 colour, u16 mono, float fall, u16* heat,

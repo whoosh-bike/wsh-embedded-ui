@@ -2994,8 +2994,8 @@ static void Test_Dots(void) {
 								 NUM_ELEMENTS(changed), &changedNum);
 	CHECK(!memcmp(expected, frame, sizeof(expected)), "shake left stray pixels");
 
-	/* A lifetime in seconds: the helper's decay empties a cell in that time, 0 keeps it forever */
-	CHECK(WeUi_Gfx_Dots_TrailDecay(0.0f) == 0.0f, "a trail that never fades got a decay");
+	/* A lifetime in seconds: the helper's decay empties a cell in that time; 0 turns it off */
+	CHECK(WeUi_Gfx_Dots_TrailDecay(0.0f) > 100.0f, "an off trail still keeps heat");
 	WeUi_Gfx_DotsCfg_t timed = cfg;
 	timed.Decay				 = WeUi_Gfx_Dots_TrailDecay(1.0f);
 	CHECK(WeUi_Gfx_Dots_Init(&dots, &timed) == RET_STATE_SUCCESS, "a timed trail refused");
