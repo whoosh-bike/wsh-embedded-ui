@@ -139,6 +139,10 @@ LED grids use `WeUi_Gfx_Dots_MorphStart(morph, dots, grid)` to capture the displ
 
 `WeUi_Gfx_Dots_MorphFrameWith` accepts a path callback and caller-owned context. The callback receives the live endpoints, local eased phase, overall progress and the target cell’s place in the grid. Its return value is a panel-pixel offset from the linear interpolation. Direct, Arc, Wave and Orbit are supplied. `WeUi_Gfx_DotsMotion_t.Stagger` spreads the starts across the first share of the progress; zero starts every light at once. Without a motion configuration the renderer uses Arc and no stagger.
 
+`WeUi_Gfx_Dots_PathRebirth` with `WeUi_Gfx_DotsMotion_t.Rebirth` makes the lights fall to the earth line along `Field` gravity, recolour there and rise into the target. The first 40% of the progress is the fall, the next 25% the recolour lying on the earth, and the rest the rise. The earth is the panel edge the gravity ray reaches; the app sets the gravity with `WeUi_Gfx_Dots_FieldSetGravity`.
+
+`ShakeTempo` is the caller’s time scale for a shake: 1 keeps the library’s speed, 3 makes both the fall and the return three times slower. Set it with `WeUi_Gfx_Dots_FieldSetTempo` instead of editing the library.
+
 A zero-initialized `WeUi_Gfx_DotsField_t` accepts shake impulses and touch segments in panel coordinates. Advance its clock against the grid it acts on (`WeUi_Gfx_Dots_FieldStep(field, dots, dt)`), render while active and render once more after it settles. A field can overlay any path or a single live grid: update the destination and use progress 255 to displace its current lights. The caller owns gesture recognition, time and both scene lifetimes.
 
-A shake breaks up the live picture, gathers the lights around a travelling curved line and releases them to the live grid over 3.8 seconds. Each completed shake advances the seed used for the next flight.
+A shake breaks up the live picture, gathers the lights around a travelling curved line and releases them to the live grid. `ShakeTempo` scales the fall and the return; the app sets it, so the duration is not fixed in the library. Each completed shake advances the seed used for the next flight.

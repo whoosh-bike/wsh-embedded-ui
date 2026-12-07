@@ -2960,7 +2960,9 @@ static void Test_Dots(void) {
 								 NUM_ELEMENTS(changed), &changedNum);
 	CHECK(frame[5 * DOT_W + 25] && !frame[15 * DOT_W + 35], "moving target missed on landing");
 
-	WeUi_Gfx_DotsField_t field				= {0};
+	WeUi_Gfx_DotsField_t field = {
+		.ShakeTempo = 3.0f,
+	};
 	const WeUi_Gfx_DotsMotion_t interactive = {
 		.Field = &field,
 	};
@@ -2987,7 +2989,7 @@ static void Test_Dots(void) {
 	WeUi_Gfx_Dots_MorphFrameWith(&dots, &morph, 255, &interactive, &target, changed,
 								 NUM_ELEMENTS(changed), &changedNum);
 	CHECK(memcmp(expected, frame, sizeof(expected)), "flock snapped home");
-	CHECK(!WeUi_Gfx_Dots_FieldStep(&field, &dots, 3.0f), "flock did not settle");
+	CHECK(!WeUi_Gfx_Dots_FieldStep(&field, &dots, 8.0f), "flock did not settle");
 	WeUi_Gfx_Dots_MorphFrameWith(&dots, &morph, 255, &interactive, &target, changed,
 								 NUM_ELEMENTS(changed), &changedNum);
 	CHECK(!memcmp(expected, frame, sizeof(expected)), "shake left stray pixels");
@@ -3010,6 +3012,21 @@ static void Test_Dots(void) {
 		WeUi_Gfx_Dots_Frame(&dots, grid, DOT_COLUMNS, 1.0f / 60, &target, changed,
 							NUM_ELEMENTS(changed), &changedNum);
 	CHECK(frame[5 * DOT_W + 5] == 0, "a one-second trail outlived its second");
+
+	/* A rebirth drops to the earth line before rising into the target */
+	const WeUi_Gfx_DotsFlight_t rebirth = {
+		.From			   = {5, 5},
+		.To				   = {25, 5},
+		.SourceColumnShare = 0.125f,
+		.SourceRowShare	   = 0.125f,
+		.GravityX		   = 0.0f,
+		.GravityY		   = 1.0f,
+		.Phase			   = 0.5f,
+		.Progress		   = 0.5f,
+		.Config			   = &cfg,
+	};
+	const WeUi_Gfx_PointF_t rebirthOffset = WeUi_Gfx_Dots_PathRebirth(&rebirth, NULL);
+	CHECK(rebirthOffset.Y > 10.0f, "rebirth did not reach the earth: %g", rebirthOffset.Y);
 
 	/* What a pass cannot be */
 	WeUi_Gfx_DotsCfg_t bad = cfg;

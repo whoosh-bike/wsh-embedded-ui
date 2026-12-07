@@ -781,9 +781,101 @@ WeUi_Gfx_PointF_t WeUi_Gfx_Dots_PathOrbit(const WeUi_Gfx_DotsFlight_t* pcFlight,
 	};
 }
 
+/* Where a ray from the source cell along gravity leaves the panel: the earth line */
+static WeUi_Gfx_PointF_t RebirthGround(const WeUi_Gfx_DotsFlight_t* pcFlight) {
+	const float columns = (float)pcFlight->Config->Columns;
+	const float rows	= (float)pcFlight->Config->Rows;
+	const float pitch	= (float)pcFlight->Config->Pitch;
+	float gx			= pcFlight->GravityX;
+	float gy			= pcFlight->GravityY;
+	if (fabsf(gx) + fabsf(gy) < 1e-3f) {
+		gx = 0.0f;
+		gy = 1.0f;
+	}
+
+	const float sx = pcFlight->SourceColumnShare;
+	const float sy = pcFlight->SourceRowShare;
+	float t		   = 1e9f;
+	if (gx > 0.0f)
+		t = GET_MIN(t, (1.0f - sx) / gx);
+	else if (gx < 0.0f)
+		t = GET_MIN(t, -sx / gx);
+	if (gy > 0.0f)
+		t = GET_MIN(t, (1.0f - sy) / gy);
+	else if (gy < 0.0f)
+		t = GET_MIN(t, -sy / gy);
+	if (!(t < 1e9f) || t < 0.0f)
+		t = 0.0f;
+
+	const float edge = (float)pcFlight->Config->Dot * 0.5f;
+	return (WeUi_Gfx_PointF_t){
+		(float)pcFlight->From.X + t * gx * columns * pitch - gx * edge,
+		(float)pcFlight->From.Y + t * gy * rows * pitch - gy * edge,
+	};
+}
+
+WeUi_Gfx_PointF_t WeUi_Gfx_Dots_PathRebirth(const WeUi_Gfx_DotsFlight_t* pcFlight,
+											const void* pcContext) {
+	(void)pcContext;
+	const float u				   = pcFlight->Progress;
+	const float fallEnd			   = 0.40f;
+	const float riseAt			   = 0.65f;
+	const WeUi_Gfx_PointF_t ground = RebirthGround(pcFlight);
+	const WeUi_Gfx_PointF_t from   = {
+		(float)pcFlight->From.X,
+		(float)pcFlight->From.Y,
+	};
+	const WeUi_Gfx_PointF_t to = {
+		(float)pcFlight->To.X,
+		(float)pcFlight->To.Y,
+	};
+
+	WeUi_Gfx_PointF_t pos;
+	const float pitch	 = (float)pcFlight->Config->Pitch;
+	const float tangentX = -pcFlight->GravityY;
+	const float tangentY = pcFlight->GravityX;
+	const float side	 = (pcFlight->Curl * 1.5f + pcFlight->Bulge - 1.0f) * pitch;
+	if (u < fallEnd) {
+		const float s	  = u / fallEnd;
+		const float a	  = s * s;
+		pos.X			  = from.X + (ground.X - from.X) * a;
+		pos.Y			  = from.Y + (ground.Y - from.Y) * a;
+		const float bulge = sinf(M_PIf * s) * side;
+		pos.X += tangentX * bulge;
+		pos.Y += tangentY * bulge;
+	} else if (u < riseAt) {
+		const float s	   = (u - fallEnd) / (riseAt - fallEnd);
+		pos				   = ground;
+		const float bounce = sinf(M_PIf * s) * pitch * 0.55f;
+		pos.X += pcFlight->GravityX * bounce;
+		pos.Y += pcFlight->GravityY * bounce;
+	} else {
+		const float r = (u - riseAt) / (1.0f - riseAt);
+		const float s = r * r * (3.0f - 2.0f * r);
+		pos.X		  = ground.X + (to.X - ground.X) * s;
+		pos.Y		  = ground.Y + (to.Y - ground.Y) * s;
+	}
+
+	const float e	 = pcFlight->Phase;
+	const float linX = from.X + (to.X - from.X) * e;
+	const float linY = from.Y + (to.Y - from.Y) * e;
+	return (WeUi_Gfx_PointF_t){
+		pos.X - linX,
+		pos.Y - linY,
+	};
+}
+
 #define DOTS_SHAKE_SECONDS	1.75f
 #define DOTS_STROKE_SECONDS 0.55f
 #define DOTS_TOUCH_RADIUS	3.2f
+
+/* The fall and return are time-scaled by the caller's tempo: durations and velocities stretch
+ * by it, accelerations by its square. 1 is the library's original speed. */
+#define DOTS_SHAKE_GRAVITY	  1150.0f
+#define DOTS_SHAKE_DAMPING	  1.8f
+#define DOTS_SPRING_STIFFNESS 28.0f
+#define DOTS_SPRING_DAMPING	  8.0f
+#define DOTS_SPRING_RELAX	  3.0f
 
 void WeUi_Gfx_Dots_FieldSetGravity(WeUi_Gfx_DotsField_t* pField, float gx, float gy) {
 	const float len = sqrtf(gx * gx + gy * gy);
@@ -796,6 +888,10 @@ void WeUi_Gfx_Dots_FieldSetGravity(WeUi_Gfx_DotsField_t* pField, float gx, float
 	}
 }
 
+void WeUi_Gfx_Dots_FieldSetTempo(WeUi_Gfx_DotsField_t* pField, float tempo) {
+	pField->ShakeTempo = tempo > 0.0f ? tempo : 1.0f;
+}
+
 /* On shake: shatter the character and let all pixels crumble and fall down to the bottom of the
  * display along the IMU gravity vector, pile up at the rim, and then spring back up */
 void WeUi_Gfx_Dots_FieldShake(WeUi_Gfx_DotsField_t* pField, float strength) {
@@ -804,15 +900,17 @@ void WeUi_Gfx_Dots_FieldShake(WeUi_Gfx_DotsField_t* pField, float strength) {
 	if (pField->GravityX == 0.0f && pField->GravityY == 0.0f)
 		pField->GravityY = 1.0f;
 
-	pField->Strength  = GET_MIN(strength, 1.5f);
-	pField->ShakeSeed = pField->ShakeSeed * 1664525u + 1013904223u;
-	pField->ShakeLife = 1.0f;
+	pField->Strength	= GET_MIN(strength, 1.5f);
+	pField->ShakeSeed	= pField->ShakeSeed * 1664525u + 1013904223u;
+	pField->ShakeLife	= 1.0f;
+	pField->ShakeReturn = true;
 
 	const float gx	  = pField->GravityX;
 	const float gy	  = pField->GravityY;
 	const float perpX = -gy;
 	const float perpY = gx;
-	const float power = 180.0f * (0.75f + 0.50f * pField->Strength);
+	const float tempo = pField->ShakeTempo > 0.0f ? pField->ShakeTempo : 1.0f;
+	const float power = 180.0f * (0.75f + 0.50f * pField->Strength) / tempo;
 
 	for (u16 cell = 0; cell < WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX; cell++) {
 		const float r1 = DotHash((u32)cell * 7919u ^ pField->ShakeSeed) - 0.5f;
@@ -855,8 +953,10 @@ void WeUi_Gfx_Dots_FieldTouch(WeUi_Gfx_DotsField_t* pField, s16 x0, s16 y0, s16 
 #define DOTS_FIELD_STEP 0.02f
 
 static bool FieldStepOnce(WeUi_Gfx_DotsField_t* pField, const WeUi_Gfx_Dots_t* pcDots, float dt) {
-	if (pField->ShakeLife > 0.0f)
-		pField->ShakeLife = GET_MAX(0.0f, pField->ShakeLife - dt / DOTS_SHAKE_SECONDS);
+	if (pField->ShakeLife > 0.0f) {
+		const float tempo = pField->ShakeTempo > 0.0f ? pField->ShakeTempo : 1.0f;
+		pField->ShakeLife = GET_MAX(0.0f, pField->ShakeLife - dt / (DOTS_SHAKE_SECONDS * tempo));
+	}
 
 	bool active		   = pField->ShakeLife > 0.0f;
 	bool strokesActive = false;
@@ -876,12 +976,18 @@ static bool FieldStepOnce(WeUi_Gfx_DotsField_t* pField, const WeUi_Gfx_Dots_t* p
 		pField->GravityY = 1.0f;
 
 	const bool falling	  = pField->ShakeLife > 0.45f;
-	const float gravAccel = falling ? 1150.0f : 0.0f;
-	const float stiffness = falling ? 0.0f : 28.0f;
-	const float damping	  = expf(-dt * (falling ? 1.8f : 8.0f));
-	const float relax	  = expf(-dt * 3.0f);
-	const float gx		  = pField->GravityX;
-	const float gy		  = pField->GravityY;
+	const float tempo	  = pField->ShakeTempo > 0.0f ? pField->ShakeTempo : 1.0f;
+	const bool slowReturn = pField->ShakeReturn && !falling;
+	const float gravAccel = falling ? DOTS_SHAKE_GRAVITY / (tempo * tempo) : 0.0f;
+	const float stiffness =
+		falling ? 0.0f
+				: (slowReturn ? DOTS_SPRING_STIFFNESS / (tempo * tempo) : DOTS_SPRING_STIFFNESS);
+	const float damping =
+		expf(-dt * (falling ? DOTS_SHAKE_DAMPING / tempo
+							: (slowReturn ? DOTS_SPRING_DAMPING / tempo : DOTS_SPRING_DAMPING)));
+	const float relax = expf(-dt * (slowReturn ? DOTS_SPRING_RELAX / tempo : DOTS_SPRING_RELAX));
+	const float gx	  = pField->GravityX;
+	const float gy	  = pField->GravityY;
 
 	const float pitch	 = (float)pcDots->Cfg.Pitch;
 	const float radius	 = DOTS_TOUCH_RADIUS * pitch;
@@ -1006,6 +1112,8 @@ static bool FieldStepOnce(WeUi_Gfx_DotsField_t* pField, const WeUi_Gfx_Dots_t* p
 	}
 
 	pField->SpringActive = stillMoving;
+	if (!stillMoving)
+		pField->ShakeReturn = false;
 	return active || stillMoving;
 }
 
@@ -1128,10 +1236,12 @@ RET_STATE_t WeUi_Gfx_Dots_MorphFrameWith(WeUi_Gfx_Dots_t* pDots, WeUi_Gfx_DotsMo
 
 		const u8 srcLvlRaw	 = TrailLevel(&pMorph->SourceTrail, sourceCell);
 		const u8 dstLvlRaw	 = TrailLevel(&pMorph->TargetTrail, targetCell);
+		const bool rebirth	 = pcMotion && pcMotion->Rebirth;
 		/* Never copy source brightness or colour into an unlit pcTarget cell: if dstLvlRaw is 0
-		 * or this is a merging extra dot, it must fade to 0 at landing so no old colour remains */
-		const u8 sourceLevel = isSplit ? 0 : srcLvlRaw;
-		const u8 targetLevel = isMerge ? 0 : dstLvlRaw;
+		 * or this is a merging extra dot, it must fade to 0 at landing so no old colour remains.
+		 * A rebirth keeps the old dots alive while they fall, even split ones. */
+		const u8 sourceLevel = (isSplit && !rebirth) ? 0 : srcLvlRaw;
+		const u8 targetLevel = (isMerge && !rebirth) ? 0 : dstLvlRaw;
 
 		const u16 sourceColour = srcLvlRaw ? pMorph->SourceTrail.Colour[sourceCell]
 										   : pMorph->TargetTrail.Colour[targetCell];
@@ -1147,13 +1257,24 @@ RET_STATE_t WeUi_Gfx_Dots_MorphFrameWith(WeUi_Gfx_Dots_t* pDots, WeUi_Gfx_DotsMo
 		const float e	  = u < 0.5f ? 16.0f * u2 * u2 * u : 1.0f - 16.0f * t2 * t2 * tail;
 		const float pulse = sinf(M_PIf * e);
 
-		const float baseLevel = (float)sourceLevel + (float)(targetLevel - sourceLevel) * e;
+		const float baseT	  = (pcMotion && pcMotion->Rebirth)
+									? Clamp01(((float)progress / 255.0f - 0.65f) / 0.35f)
+									: e;
+		const float baseLevel = (float)sourceLevel + (float)(targetLevel - sourceLevel) * baseT;
 		const float boosted	  = baseLevel * (1.0f + 0.25f * pulse);
 		const u8 level		  = (u8)GET_MIN((float)WEUI_GFX_DOTS_LEVEL_MAX, boosted + 0.5f);
 		if (!level)
 			continue;
 
-		const u8 mix				= !srcLvlRaw ? 255 : (!dstLvlRaw ? 0 : (u8)(255.0f * e + 0.5f));
+		const u8 mix =
+			!srcLvlRaw
+				? 255
+				: (!dstLvlRaw
+					   ? 0
+					   : (u8)(255.0f * ((pcMotion && pcMotion->Rebirth)
+											? Clamp01(((float)progress / 255.0f - 0.40f) / 0.25f)
+											: e) +
+							  0.5f));
 		const WeUi_Gfx_Point_t from = CellCentre(pDots, sourceCell);
 		const WeUi_Gfx_Point_t to	= CellCentre(pDots, targetCell);
 		WeUi_Gfx_PointF_t pos		= {
@@ -1179,6 +1300,12 @@ RET_STATE_t WeUi_Gfx_Dots_MorphFrameWith(WeUi_Gfx_Dots_t* pDots, WeUi_Gfx_DotsMo
 				.ColumnShare =
 					((float)(targetCell % pDots->Cfg.Columns) + 0.5f) / pDots->Cfg.Columns,
 				.RowShare = ((float)(targetCell / pDots->Cfg.Columns) + 0.5f) / pDots->Cfg.Rows,
+				.SourceColumnShare =
+					((float)(sourceCell % pDots->Cfg.Columns) + 0.5f) / pDots->Cfg.Columns,
+				.SourceRowShare =
+					((float)(sourceCell / pDots->Cfg.Columns) + 0.5f) / pDots->Cfg.Rows,
+				.GravityX = (pcMotion && pcMotion->Field) ? pcMotion->Field->GravityX : 0.0f,
+				.GravityY = (pcMotion && pcMotion->Field) ? pcMotion->Field->GravityY : 1.0f,
 				.Centre	  = centre,
 				.Config	  = &pDots->Cfg,
 			};

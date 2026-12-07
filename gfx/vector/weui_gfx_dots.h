@@ -192,6 +192,8 @@ typedef struct {
 	float Curl;	  /**< per-dot signed curvature in -1..1 */
 	float Bulge;  /**< per-dot radial/lift factor in 0.6..1.4 */
 	float ColumnShare, RowShare;
+	float SourceColumnShare, SourceRowShare;
+	float GravityX, GravityY;
 	WeUi_Gfx_Point_t Centre;
 	const WeUi_Gfx_DotsCfg_t* Config;
 } WeUi_Gfx_DotsFlight_t;
@@ -207,6 +209,9 @@ WeUi_Gfx_PointF_t WeUi_Gfx_Dots_PathWave(const WeUi_Gfx_DotsFlight_t* pcFlight,
 										 const void* pcContext);
 WeUi_Gfx_PointF_t WeUi_Gfx_Dots_PathOrbit(const WeUi_Gfx_DotsFlight_t* pcFlight,
 										  const void* pcContext);
+/* Fall to the earth line, recolour there, then rise into the target: the caller sets Rebirth */
+WeUi_Gfx_PointF_t WeUi_Gfx_Dots_PathRebirth(const WeUi_Gfx_DotsFlight_t* pcFlight,
+											const void* pcContext);
 
 #define WEUI_GFX_DOTS_TOUCH_SEGMENTS 12
 typedef struct {
@@ -228,9 +233,12 @@ typedef struct {
 	float VelX[WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX];
 	float VelY[WEUI_GFX_DOTS_CELLS_MAX * WEUI_GFX_DOTS_CELLS_MAX];
 	bool SpringActive;
+	bool ShakeReturn; /* the shake's slower return is still running */
+	float ShakeTempo; /* caller's time scale: 1 is the library's speed, 0 means 1 */
 } WeUi_Gfx_DotsField_t;
 
 void WeUi_Gfx_Dots_FieldSetGravity(WeUi_Gfx_DotsField_t* pField, float gx, float gy);
+void WeUi_Gfx_Dots_FieldSetTempo(WeUi_Gfx_DotsField_t* pField, float tempo);
 void WeUi_Gfx_Dots_FieldShake(WeUi_Gfx_DotsField_t* pField, float strength);
 void WeUi_Gfx_Dots_FieldTouch(WeUi_Gfx_DotsField_t* pField, s16 x0, s16 y0, s16 x1, s16 y1);
 
@@ -248,6 +256,8 @@ typedef struct {
 	float Stagger;
 	/** Trajectory spread scale (0..2.5, default 1.0 when 0 is passed) */
 	float Spread;
+	/** Recolour on the earth between the fall and the rise, instead of along the chord */
+	bool Rebirth;
 } WeUi_Gfx_DotsMotion_t;
 
 /* Capture the shown lights and their trails, and pair every light with the destination. A NULL
