@@ -204,4 +204,3 @@ export function drawPixelHistory(
 
   drawHead(ctx, x(headTime), h);
 }
-

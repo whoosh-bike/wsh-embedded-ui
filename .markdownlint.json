@@ -1,0 +1,15 @@
+{
+  "no-duplicate-heading": {
+    "siblings_only": true
+  },
+  "no-hard-tabs": {
+    "spaces_per_tab": 4
+  },
+  "MD013": false,
+  "MD060": false,
+  "MD029": false,
+  "MD007": {
+    "indent": 4
+  },
+  "MD040": false
+}

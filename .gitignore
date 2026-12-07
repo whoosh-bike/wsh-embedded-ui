@@ -62,5 +62,3 @@ compile_commands.json
 *.pyc
 *.log
 .venv/
-.vscode/launch.json
-.vscode/tasks.json

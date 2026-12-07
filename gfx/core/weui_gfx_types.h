@@ -51,7 +51,7 @@ typedef struct {
 } WeUi_Gfx_ColorPoint_t;
 
 /**
- * @brief One usefull and polymorphic structure for 
+ * @brief One usefull and polymorphic structure for
  * different vector graphic objects
  */
 typedef struct {
@@ -238,7 +238,7 @@ typedef struct {
 
 /**
  * @brief Animation description structure
- * 
+ *
  * @param StorageType type of data storage
  * @param Storage object info was read from storage
  * @param FrameSize Frame size of animation

@@ -69,7 +69,7 @@ A saved file of `TARGET_DEPS` rebuilds the wasm as a source of the target's does
 #include "lab_api.h"
 
 void Lab_Target_Init(void) {          // after the panel and the library are up
-	Lab_AddAction("intro", App_PlayIntro);
+    Lab_AddAction("intro", App_PlayIntro);
 }
 ```
 

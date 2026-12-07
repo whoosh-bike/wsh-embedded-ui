@@ -37,7 +37,7 @@ static u32 ImageBuffMaxLen = sizeof(Image_RamBuffOne);
 
 /**
  * @brief Init WeUi_Gfx_ImageTransform_t structure with default values
- * 
+ *
  * @param pTransform image transform params pointer
  */
 void WeUi_Gfx_Image_InitTransformStruct(WeUi_Gfx_ImageTransform_t* pTransform) {
@@ -54,7 +54,7 @@ void WeUi_Gfx_Image_InitTransformStruct(WeUi_Gfx_ImageTransform_t* pTransform) {
 
 /**
  * @brief Init WeUi_Gfx_Image_t structure with default values
- * 
+ *
  * @param pImgObj image object pointer
  */
 void WeUi_Gfx_Image_InitStruct(WeUi_Gfx_Image_t* pImgObj) {
@@ -135,7 +135,7 @@ static bool WeUi_Gfx_Image_Load(WeUi_Gfx_Image_t* pImgObj) {
 
 /**
  * @brief Draw image object in reference XY point
- * 
+ *
  * @param pRefPt XY point coord structure pointer
  * @param pImgObj image object pointer to draw
  */

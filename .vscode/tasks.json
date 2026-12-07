@@ -1,0 +1,63 @@
+{
+  "version": "2.0.0",
+  "options": {
+    "cwd": "${workspaceFolder}"
+  },
+
+  "tasks": [
+    {
+      "label": "🔍 | Lint everything",
+      "detail": "Every pre-commit hook over every file: clang-format, isort, black, markdownlint, json and secrets",
+      "type": "shell",
+      "command": "pre-commit run --all-files --show-diff-on-failure",
+      "problemMatcher": []
+    },
+    {
+      "label": "🖤 | Format C with clang-format",
+      "detail": "The clang-format hook, without the other checks",
+      "type": "shell",
+      "command": "pre-commit run clang-format --all-files",
+      "problemMatcher": []
+    },
+    {
+      "label": "📦 | Install pre-commit hooks",
+      "detail": "Once per checkout: run the hooks on git commit",
+      "type": "shell",
+      "command": "pre-commit install",
+      "problemMatcher": []
+    },
+    {
+      "label": "🧪 | Tests: host",
+      "detail": "The whole host suite, golden frames compared",
+      "type": "shell",
+      "command": "make -C tests check",
+      "problemMatcher": "$gcc",
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "🧪 | Tests: bands",
+      "detail": "The same suite with band composition and frames as memory",
+      "type": "shell",
+      "command": "make -C tests check BANDS=1 FRAME_MEM=1",
+      "problemMatcher": "$gcc",
+      "group": "test"
+    },
+    {
+      "label": "🏗 | Build host tests",
+      "detail": "Build without changing the golden reference",
+      "type": "shell",
+      "command": "make -C tests",
+      "problemMatcher": "$gcc",
+      "group": "build"
+    },
+    {
+      "label": "🧹 | Clean",
+      "type": "shell",
+      "command": "make -C tests clean",
+      "problemMatcher": []
+    }
+  ]
+}

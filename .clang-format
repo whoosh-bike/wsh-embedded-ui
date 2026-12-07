@@ -1,6 +1,4 @@
 ---
-# Единый стиль C для основного проекта и wsh-embedded-ui.
-# Здесь только отличия от BasedOnStyle: LLVM, остальное — из LLVM.
 BasedOnStyle: LLVM
 Language: Cpp
 

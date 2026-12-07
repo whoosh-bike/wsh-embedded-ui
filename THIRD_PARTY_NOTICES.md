@@ -8,7 +8,7 @@ their own licenses.
 `external/fonts/u8g2.c`, `external/fonts/u8g2.h` and `external/fonts/u8g2_fonts.c` are a
 trimmed copy of the [u8g2](https://github.com/olikraus/u8g2) font renderer.
 
-Copyright (c) 2016, olikraus@gmail.com
+Copyright (c) 2016, <olikraus@gmail.com>
 All rights reserved.
 
 Redistribution and use in source and binary forms, with or without modification, are
