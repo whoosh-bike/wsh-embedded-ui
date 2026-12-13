@@ -109,4 +109,12 @@ RET_STATE_t WeUi_Gfx_Path_Ellipse(WeUi_Gfx_Path_t* pPath, float cx, float cy, fl
 /** @brief A closed contour through the corners (x0, y0), (x1, y0), (x1, y1), (x0, y1) */
 RET_STATE_t WeUi_Gfx_Path_Rect(WeUi_Gfx_Path_t* pPath, float x0, float y0, float x1, float y1);
 
+/** @brief A closed rectangle with quarter-arc corners of radius r, clamped to half the shorter side */
+RET_STATE_t WeUi_Gfx_Path_RoundRect(WeUi_Gfx_Path_t* pPath, float x0, float y0, float x1, float y1,
+									float r);
+
+/** @brief An open circular arc of radius r around (cx, cy), from startRad through sweepRad */
+RET_STATE_t WeUi_Gfx_Path_Arc(WeUi_Gfx_Path_t* pPath, float cx, float cy, float r, float startRad,
+							  float sweepRad);
+
 #endif /* __WEUI_GFX_PATH_H */

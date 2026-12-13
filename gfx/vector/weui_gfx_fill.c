@@ -213,19 +213,6 @@ static u16 WeUi_Gfx_Fill_To565(WeUi_Gfx_ColorRaw_t rgb, WEUI_GFX_TARGET_t format
 	return format == WEUI_GFX_TARGET_RGB565_BE ? __builtin_bswap16(px) : px;
 }
 
-static WeUi_Gfx_ColorRaw_t WeUi_Gfx_Fill_From565(u16 px, WEUI_GFX_TARGET_t format) {
-	if (format == WEUI_GFX_TARGET_RGB565_BE)
-		px = __builtin_bswap16(px);
-	u32 r = (px >> WEUI_GFX_FILL_565_R_SHIFT) & WEUI_GFX_FILL_565_R_MASK;
-	u32 g = (px >> WEUI_GFX_FILL_565_G_SHIFT) & WEUI_GFX_FILL_565_G_MASK;
-	u32 b = (u32)(px << WEUI_GFX_FILL_565_B_SHIFT) & WEUI_GFX_FILL_565_R_MASK;
-	/* The top bits again in the bits a 565 channel lacks: full is 255, not 248 */
-	r |= r >> WEUI_GFX_FILL_5_REPEAT;
-	g |= g >> WEUI_GFX_FILL_6_REPEAT;
-	b |= b >> WEUI_GFX_FILL_5_REPEAT;
-	return r | (g << WEUI_GFX_FILL_G_AT) | (b << WEUI_GFX_FILL_B_AT);
-}
-
 /* A buffer takes the colours as they are: brightness is the panel's own */
 /** @brief The gradient's key into pKey. @return false for one of too many stops to keep */
 static bool WeUi_Gfx_Fill_KeyOf(const WeUi_Gfx_Paint_t* pcPaint, WEUI_GFX_TARGET_t format,
@@ -329,6 +316,63 @@ static u32 WeUi_Gfx_Fill_LutIdx(const WeUi_Gfx_FillCtx_t* pcCtx, WeUi_Gfx_PtPos_
 	return pcCtx->LutAt + WeUi_Gfx_Fill_OffsetIdx(WeUi_Gfx_Fill_OffsetAt(pcCtx, x, y));
 }
 
+static WeUi_Gfx_FillRgb_t WeUi_Gfx_Fill_Channels(WeUi_Gfx_ColorRaw_t rgb) {
+	return (WeUi_Gfx_FillRgb_t){
+		.R = rgb & WEUI_GFX_FILL_CHANNEL_MASK,
+		.G = (rgb >> WEUI_GFX_FILL_G_AT) & WEUI_GFX_FILL_CHANNEL_MASK,
+		.B = (rgb >> WEUI_GFX_FILL_B_AT) & WEUI_GFX_FILL_CHANNEL_MASK,
+	};
+}
+
+static const u8 Bayer8x8[8][8] = {
+	{0, 32, 8, 40, 2, 34, 10, 42},	{48, 16, 56, 24, 50, 18, 58, 26},
+	{12, 44, 4, 36, 14, 46, 6, 38}, {60, 28, 52, 20, 62, 30, 54, 22},
+	{3, 35, 11, 43, 1, 33, 9, 41},	{51, 19, 59, 27, 49, 17, 57, 25},
+	{15, 47, 7, 39, 13, 45, 5, 37}, {63, 31, 55, 23, 61, 29, 53, 21},
+};
+
+static inline u16 WeUi_Gfx_Fill_Pack565Dither(u32 r16, u32 g16, u32 b16, WeUi_Gfx_PtPos_t x,
+											  WeUi_Gfx_PtPos_t y, bool be) {
+	const u32 bayer = Bayer8x8[(u32)y & 7u][(u32)x & 7u];
+	const u32 d5	= bayer << 5;
+	const u32 d6	= bayer << 4;
+	const u32 max16 = 255u << WEUI_GFX_FILL_CHANNEL_BITS;
+	const u32 r		= GET_MIN(r16 + d5, max16) >> WEUI_GFX_FILL_CHANNEL_BITS;
+	const u32 g		= GET_MIN(g16 + d6, max16) >> WEUI_GFX_FILL_CHANNEL_BITS;
+	const u32 b		= GET_MIN(b16 + d5, max16) >> WEUI_GFX_FILL_CHANNEL_BITS;
+	const u32 out	= ((r & WEUI_GFX_FILL_565_R_MASK) << WEUI_GFX_FILL_565_R_SHIFT) |
+					  ((g & WEUI_GFX_FILL_565_G_MASK) << WEUI_GFX_FILL_565_G_SHIFT) |
+					  (b >> WEUI_GFX_FILL_565_B_SHIFT);
+	return be ? __builtin_bswap16((u16)out) : (u16)out;
+}
+
+static inline u16 WeUi_Gfx_Fill_Dither565(WeUi_Gfx_FillRgb_t over, WeUi_Gfx_PtPos_t x,
+										  WeUi_Gfx_PtPos_t y, bool be) {
+	return WeUi_Gfx_Fill_Pack565Dither(over.R << WEUI_GFX_FILL_CHANNEL_BITS,
+									   over.G << WEUI_GFX_FILL_CHANNEL_BITS,
+									   over.B << WEUI_GFX_FILL_CHANNEL_BITS, x, y, be);
+}
+
+/**
+ * @brief WeUi_Gfx_Fill_Blend() of a buffer's pixel, a channel at a time in 16-bit fixed point
+ *        with ordered Bayer dithering into RGB565 so slow ramps and soft spots do not band.
+ */
+static inline u16 WeUi_Gfx_Fill_Blend565(u16 px, WeUi_Gfx_FillRgb_t over, u32 share,
+										 WeUi_Gfx_PtPos_t x, WeUi_Gfx_PtPos_t y, bool be) {
+	u32 v	= be ? __builtin_bswap16(px) : px;
+	u32 r	= (v >> WEUI_GFX_FILL_565_R_SHIFT) & WEUI_GFX_FILL_565_R_MASK;
+	u32 g	= (v >> WEUI_GFX_FILL_565_G_SHIFT) & WEUI_GFX_FILL_565_G_MASK;
+	u32 b	= (v << WEUI_GFX_FILL_565_B_SHIFT) & WEUI_GFX_FILL_565_R_MASK;
+	s32 a	= (s32)WeUi_Gfx_Fill_ToMul(share);
+	u32 ur	= r | (r >> WEUI_GFX_FILL_5_REPEAT);
+	u32 ug	= g | (g >> WEUI_GFX_FILL_6_REPEAT);
+	u32 ub	= b | (b >> WEUI_GFX_FILL_5_REPEAT);
+	u32 r16 = (u32)(((s32)ur << WEUI_GFX_FILL_CHANNEL_BITS) + ((s32)over.R - (s32)ur) * a);
+	u32 g16 = (u32)(((s32)ug << WEUI_GFX_FILL_CHANNEL_BITS) + ((s32)over.G - (s32)ug) * a);
+	u32 b16 = (u32)(((s32)ub << WEUI_GFX_FILL_CHANNEL_BITS) + ((s32)over.B - (s32)ub) * a);
+	return WeUi_Gfx_Fill_Pack565Dither(r16, g16, b16, x, y, be);
+}
+
 static void WeUi_Gfx_Fill_Put(WeUi_Gfx_FillCtx_t* pCtx, WeUi_Gfx_PtPos_t x, WeUi_Gfx_PtPos_t y,
 							  u8 cover) {
 	u32 share = ((u32)cover * pCtx->Opacity) >> WEUI_GFX_FILL_CHANNEL_BITS;
@@ -344,11 +388,16 @@ static void WeUi_Gfx_Fill_Put(WeUi_Gfx_FillCtx_t* pCtx, WeUi_Gfx_PtPos_t x, WeUi
 
 	const WeUi_Gfx_Target_t* pcTarget = pCtx->pcTarget;
 	if (pcTarget) {
-		WeUi_Gfx_ColorRaw_t over = Lut[pCtx->RasterId][WeUi_Gfx_Fill_LutIdx(pCtx, x, y)];
-		u16* pPx				 = WeUi_Gfx_Fill_At(pcTarget, x, y);
-		if (share < WEUI_GFX_RASTER_COVER_FULL)
-			over = WeUi_Gfx_Fill_Blend(WeUi_Gfx_Fill_From565(*pPx, pcTarget->Format), over, share);
-		*pPx = WeUi_Gfx_Fill_To565(over, pcTarget->Format);
+		WeUi_Gfx_ColorRaw_t over  = Lut[pCtx->RasterId][WeUi_Gfx_Fill_LutIdx(pCtx, x, y)];
+		WeUi_Gfx_FillRgb_t overCh = WeUi_Gfx_Fill_Channels(over);
+		u16* pPx				  = WeUi_Gfx_Fill_At(pcTarget, x, y);
+		bool be					  = pcTarget->Format == WEUI_GFX_TARGET_RGB565_BE;
+		if (share >= WEUI_GFX_RASTER_COVER_FULL)
+			*pPx = pCtx->pcPaint->Type == WEUI_GFX_PAINT_SOLID
+					   ? Lut565[pCtx->RasterId][WEUI_GFX_FILL_LUT_SOLID]
+					   : WeUi_Gfx_Fill_Dither565(overCh, x, y, be);
+		else
+			*pPx = WeUi_Gfx_Fill_Blend565(*pPx, overCh, share, x, y, be);
 		return;
 	}
 
@@ -385,39 +434,6 @@ static bool WeUi_Gfx_Fill_MaskRows(const WeUi_Gfx_Paint_t* pcPaint, WeUi_Gfx_PtP
 		};
 	}
 	return true;
-}
-
-/** @brief One channel from under towards over by a (0..256) - as WeUi_Gfx_Fill_Blend() does */
-static inline u32 WeUi_Gfx_Fill_Mix(u32 under, u32 over, s32 a) {
-	return (u32)((s32)under + ((((s32)over - (s32)under) * a) >> WEUI_GFX_FILL_CHANNEL_BITS));
-}
-
-static WeUi_Gfx_FillRgb_t WeUi_Gfx_Fill_Channels(WeUi_Gfx_ColorRaw_t rgb) {
-	return (WeUi_Gfx_FillRgb_t){
-		.R = rgb & WEUI_GFX_FILL_CHANNEL_MASK,
-		.G = (rgb >> WEUI_GFX_FILL_G_AT) & WEUI_GFX_FILL_CHANNEL_MASK,
-		.B = (rgb >> WEUI_GFX_FILL_B_AT) & WEUI_GFX_FILL_CHANNEL_MASK,
-	};
-}
-
-/**
- * @brief WeUi_Gfx_Fill_Blend() of a buffer's pixel, to the same bits, a channel at a time: the
- *        pixel's channels widened as WeUi_Gfx_Fill_From565() does, mixed and cut back to 565.
- *        No colour is packed in between: packing and taking apart again cost more than the mix
- */
-static inline u16 WeUi_Gfx_Fill_Blend565(u16 px, WeUi_Gfx_FillRgb_t over, u32 share, bool be) {
-	u32 v	= be ? __builtin_bswap16(px) : px;
-	u32 r	= (v >> WEUI_GFX_FILL_565_R_SHIFT) & WEUI_GFX_FILL_565_R_MASK;
-	u32 g	= (v >> WEUI_GFX_FILL_565_G_SHIFT) & WEUI_GFX_FILL_565_G_MASK;
-	u32 b	= (v << WEUI_GFX_FILL_565_B_SHIFT) & WEUI_GFX_FILL_565_R_MASK;
-	s32 a	= (s32)WeUi_Gfx_Fill_ToMul(share);
-	r		= WeUi_Gfx_Fill_Mix(r | (r >> WEUI_GFX_FILL_5_REPEAT), over.R, a);
-	g		= WeUi_Gfx_Fill_Mix(g | (g >> WEUI_GFX_FILL_6_REPEAT), over.G, a);
-	b		= WeUi_Gfx_Fill_Mix(b | (b >> WEUI_GFX_FILL_5_REPEAT), over.B, a);
-	u32 out = ((r & WEUI_GFX_FILL_565_R_MASK) << WEUI_GFX_FILL_565_R_SHIFT) |
-			  ((g & WEUI_GFX_FILL_565_G_MASK) << WEUI_GFX_FILL_565_G_SHIFT) |
-			  (b >> WEUI_GFX_FILL_565_B_SHIFT);
-	return be ? __builtin_bswap16((u16)out) : (u16)out;
 }
 
 /** @brief What every span of the row shares: the masks' rows, where the masks kept inside let
@@ -472,7 +488,8 @@ static u32 WeUi_Gfx_Fill_LinearIdx(const WeUi_Gfx_FillCtx_t* ctx, float t0, s32 
 #define WEUI_GFX_FILL_INDEX_ONE	 (1u << WEUI_GFX_FILL_INDEX_BITS)
 
 static bool WeUi_Gfx_Fill_LinearBuffer(const WeUi_Gfx_FillCtx_t* ctx, u16* pixels, const u8* shares,
-									   float t0, s32 from, s32 to, bool be) {
+									   WeUi_Gfx_PtPos_t x, WeUi_Gfx_PtPos_t y, float t0, s32 from,
+									   s32 to, bool be) {
 	const float start = (t0 + (float)from * ctx->DtDx) * WEUI_GFX_FILL_LUT_LAST + .5f;
 	const float end	  = (t0 + (float)(to - 1) * ctx->DtDx) * WEUI_GFX_FILL_LUT_LAST + .5f;
 	const float step  = ctx->DtDx * WEUI_GFX_FILL_LUT_LAST;
@@ -500,12 +517,12 @@ static bool WeUi_Gfx_Fill_LinearBuffer(const WeUi_Gfx_FillCtx_t* ctx, u16* pixel
 					  : cursor >= (s32)(WEUI_GFX_FILL_LUT_LAST * WEUI_GFX_FILL_INDEX_ONE)
 						  ? WEUI_GFX_FILL_LUT_LAST
 						  : (u32)cursor >> WEUI_GFX_FILL_INDEX_BITS;
-			const u32 at = ctx->LutAt + idx;
+			const u32 at				  = ctx->LutAt + idx;
+			const WeUi_Gfx_FillRgb_t over = WeUi_Gfx_Fill_Channels(Lut[ctx->RasterId][at]);
+			const WeUi_Gfx_PtPos_t px	  = (WeUi_Gfx_PtPos_t)(x + i);
 			pixels[i] = share >= WEUI_GFX_RASTER_COVER_FULL
-							? Lut565[ctx->RasterId][at]
-							: WeUi_Gfx_Fill_Blend565(pixels[i],
-													 WeUi_Gfx_Fill_Channels(Lut[ctx->RasterId][at]),
-													 share, be);
+							? WeUi_Gfx_Fill_Dither565(over, px, y, be)
+							: WeUi_Gfx_Fill_Blend565(pixels[i], over, share, px, y, be);
 		}
 		if (i + 1 < to)
 			cursor += advance;
@@ -550,13 +567,15 @@ static void WeUi_Gfx_Fill_SpanBuffer(WeUi_Gfx_FillCtx_t* pCtx, WeUi_Gfx_PtPos_t 
 	if (pCtx->Fixed) {
 		u16 whole				= pCtx->RowWhole;
 		WeUi_Gfx_FillRgb_t over = pCtx->RowOver;
+		bool solid				= pCtx->pcPaint->Type == WEUI_GFX_PAINT_SOLID;
 		for (s32 i = from; i < to; i++) {
 			u32 share = pcShare[i];
 			if (share == 0)
 				continue;
-			pPx[i] = share >= WEUI_GFX_RASTER_COVER_FULL
-						 ? whole
-						 : WeUi_Gfx_Fill_Blend565(pPx[i], over, share, be);
+			WeUi_Gfx_PtPos_t px = (WeUi_Gfx_PtPos_t)(x + i);
+			pPx[i]				= share >= WEUI_GFX_RASTER_COVER_FULL
+									  ? (solid ? whole : WeUi_Gfx_Fill_Dither565(over, px, y, be))
+									  : WeUi_Gfx_Fill_Blend565(pPx[i], over, share, px, y, be);
 		}
 		return;
 	}
@@ -569,19 +588,19 @@ static void WeUi_Gfx_Fill_SpanBuffer(WeUi_Gfx_FillCtx_t* pCtx, WeUi_Gfx_PtPos_t 
 		const u32 last	= WeUi_Gfx_Fill_LinearIdx(pCtx, t0, to - 1);
 		if (first == last) {
 			const u32 at				  = pCtx->LutAt + first;
-			const u16 whole				  = Lut565[pCtx->RasterId][at];
 			const WeUi_Gfx_FillRgb_t over = WeUi_Gfx_Fill_Channels(Lut[pCtx->RasterId][at]);
 			for (s32 i = from; i < to; i++) {
 				const u32 share = pcShare[i];
 				if (share > 0) {
+					const WeUi_Gfx_PtPos_t px = (WeUi_Gfx_PtPos_t)(x + i);
 					pPx[i] = share >= WEUI_GFX_RASTER_COVER_FULL
-								 ? whole
-								 : WeUi_Gfx_Fill_Blend565(pPx[i], over, share, be);
+								 ? WeUi_Gfx_Fill_Dither565(over, px, y, be)
+								 : WeUi_Gfx_Fill_Blend565(pPx[i], over, share, px, y, be);
 				}
 			}
 			return;
 		}
-		if (WeUi_Gfx_Fill_LinearBuffer(pCtx, pPx, pcShare, t0, from, to, be))
+		if (WeUi_Gfx_Fill_LinearBuffer(pCtx, pPx, pcShare, x, y, t0, from, to, be))
 			return;
 	}
 #endif
@@ -590,12 +609,13 @@ static void WeUi_Gfx_Fill_SpanBuffer(WeUi_Gfx_FillCtx_t* pCtx, WeUi_Gfx_PtPos_t 
 		if (share == 0)
 			continue;
 
+		WeUi_Gfx_PtPos_t px = (WeUi_Gfx_PtPos_t)(x + i);
 		u32 at = linear ? pCtx->LutAt + WeUi_Gfx_Fill_OffsetIdx(t0 + (float)i * pCtx->DtDx)
-						: WeUi_Gfx_Fill_LutIdx(pCtx, (WeUi_Gfx_PtPos_t)(x + i), y);
-		pPx[i] = share >= WEUI_GFX_RASTER_COVER_FULL
-					 ? Lut565[pCtx->RasterId][at]
-					 : WeUi_Gfx_Fill_Blend565(
-						   pPx[i], WeUi_Gfx_Fill_Channels(Lut[pCtx->RasterId][at]), share, be);
+						: WeUi_Gfx_Fill_LutIdx(pCtx, px, y);
+		WeUi_Gfx_FillRgb_t over = WeUi_Gfx_Fill_Channels(Lut[pCtx->RasterId][at]);
+		pPx[i]					= share >= WEUI_GFX_RASTER_COVER_FULL
+									  ? WeUi_Gfx_Fill_Dither565(over, px, y, be)
+									  : WeUi_Gfx_Fill_Blend565(pPx[i], over, share, px, y, be);
 	}
 }
 
@@ -839,8 +859,53 @@ RET_STATE_t WeUi_Gfx_Fill_SoftTo(const WeUi_Gfx_Soft_t* pcSoft, const WeUi_Gfx_C
 	/* A pixel to the right moves the spot's coordinates by the inverse's first column */
 	float du	= inv.A * invRx;
 	float dv	= inv.B * invRy;
+	if (pcTarget != NULL && pcSoft->MasksNum == 0) {
+		const bool be = pcTarget->Format == WEUI_GFX_TARGET_RGB565_BE;
+		const WeUi_Gfx_FillRgb_t over =
+			WeUi_Gfx_Fill_Channels(Lut[ctx.RasterId][WEUI_GFX_FILL_LUT_SOLID]);
+		const float opacityScale = (float)ctx.Opacity * (65536.0f / 256.0f);
+		for (s32 y = y0; y < y1; y++) {
+			u16* pPx = WeUi_Gfx_Fill_At(pcTarget, (WeUi_Gfx_PtPos_t)x0, (WeUi_Gfx_PtPos_t)y);
+			WeUi_Gfx_PointF_t onPanel = {(float)x0 + WEUI_GFX_FILL_PIXEL_MID,
+										 (float)y + WEUI_GFX_FILL_PIXEL_MID};
+			WeUi_Gfx_PointF_t p		  = WeUi_Gfx_Affine_Apply(&inv, onPanel);
+			float u0				  = (p.X - pcSoft->Centre.X) * invRx;
+			float v0				  = (p.Y - pcSoft->Centre.Y) * invRy;
+			for (s32 i = 0; i < x1 - x0; i++) {
+				float u = u0 + (float)i * du;
+				float v = v0 + (float)i * dv;
+				float q = 1.0f - u * u - v * v;
+				if (q <= 0.0f)
+					continue;
+
+				const s32 a16 = (s32)(q * q * opacityScale + 0.5f);
+				if (a16 <= 0)
+					continue;
+
+				const u32 pxv = be ? __builtin_bswap16(pPx[i]) : pPx[i];
+				const u32 r	  = (pxv >> WEUI_GFX_FILL_565_R_SHIFT) & WEUI_GFX_FILL_565_R_MASK;
+				const u32 g	  = (pxv >> WEUI_GFX_FILL_565_G_SHIFT) & WEUI_GFX_FILL_565_G_MASK;
+				const u32 b	  = (u32)(pxv << WEUI_GFX_FILL_565_B_SHIFT) & WEUI_GFX_FILL_565_R_MASK;
+				const u32 ur  = r | (r >> WEUI_GFX_FILL_5_REPEAT);
+				const u32 ug  = g | (g >> WEUI_GFX_FILL_6_REPEAT);
+				const u32 ub  = b | (b >> WEUI_GFX_FILL_5_REPEAT);
+				const u32 r16 =
+					(u32)(((s32)ur << WEUI_GFX_FILL_CHANNEL_BITS) +
+						  ((((s32)over.R - (s32)ur) * a16) >> WEUI_GFX_FILL_CHANNEL_BITS));
+				const u32 g16 =
+					(u32)(((s32)ug << WEUI_GFX_FILL_CHANNEL_BITS) +
+						  ((((s32)over.G - (s32)ug) * a16) >> WEUI_GFX_FILL_CHANNEL_BITS));
+				const u32 b16 =
+					(u32)(((s32)ub << WEUI_GFX_FILL_CHANNEL_BITS) +
+						  ((((s32)over.B - (s32)ub) * a16) >> WEUI_GFX_FILL_CHANNEL_BITS));
+				pPx[i] = WeUi_Gfx_Fill_Pack565Dither(r16, g16, b16, (WeUi_Gfx_PtPos_t)(x0 + i),
+													 (WeUi_Gfx_PtPos_t)y, be);
+			}
+		}
+		return RET_STATE_SUCCESS;
+	}
 	/* A row's coverage at a time, out as spans: the masks and the blend go the quick way */
-	u8* pCov	= SoftCov[ctx.RasterId];
+	u8* pCov = SoftCov[ctx.RasterId];
 	for (s32 y = y0; y < y1; y++) {
 		for (s32 xs = x0; xs < x1; xs += WEUI_GFX_RASTER_WIDTH_MAX) {
 			s32 n					  = GET_MIN(x1 - xs, WEUI_GFX_RASTER_WIDTH_MAX);

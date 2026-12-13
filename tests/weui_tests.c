@@ -1209,6 +1209,17 @@ static void Test_PathRect(void) {
 	CHECK(NearPt(TestPath.Pts[2], 5.0f, 7.0f), "third corner at %f, %f", TestPath.Pts[2].X,
 		  TestPath.Pts[2].Y);
 
+	WeUi_Gfx_Path_Reset(&TestPath, NULL);
+	CHECK(WeUi_Gfx_Path_RoundRect(&TestPath, 0.0f, 0.0f, 10.0f, 6.0f, 2.0f) == RET_STATE_SUCCESS,
+		  "round rect refused");
+	CHECK(TestPath.ContoursNum == 1 && TestPath.Contours[0].Closed && TestPath.PtsNum > 8,
+		  "round rect has %u contours, %u points", TestPath.ContoursNum, TestPath.PtsNum);
+
+	WeUi_Gfx_Path_Reset(&TestPath, NULL);
+	CHECK(WeUi_Gfx_Path_RoundRect(&TestPath, 10.0f, 6.0f, 0.0f, 0.0f, 0.0f) == RET_STATE_SUCCESS &&
+			  TestPath.PtsNum == 4,
+		  "zero-radius round rect is not a 4-point rect");
+
 	/* Points are stored transformed, read through the stack's top as it is when added */
 	WeUi_Gfx_AffineStack_t stack;
 	WeUi_Gfx_AffineStack_Reset(&stack);
@@ -1259,12 +1270,30 @@ static void Test_PathFlatten(void) {
 		worst					   = fmaxf(worst, DistToContour(&TestPath, 0, onCircle));
 	}
 	CHECK(worst <= WEUI_GFX_PATH_TOLERANCE + TEST_PATH_CIRCLE_ERR, "circle strays %f px", worst);
+
+	WeUi_Gfx_Path_Reset(&TestPath, NULL);
+	CHECK(WeUi_Gfx_Path_Arc(&TestPath, 0.0f, 0.0f, TEST_PATH_CIRCLE_R, 0.0f, M_PIf) ==
+			  RET_STATE_SUCCESS,
+		  "arc refused");
+	CHECK(TestPath.ContoursNum == 1 && !TestPath.Contours[0].Closed, "arc is not one open contour");
+	float arcWorst = 0.0f;
+	for (u32 i = 0; i < TEST_PATH_SAMPLES / 2; i++) {
+		float a				= M_PIf * (float)i / (TEST_PATH_SAMPLES / 2);
+		WeUi_Gfx_PointF_t p = {TEST_PATH_CIRCLE_R * cosf(a), TEST_PATH_CIRCLE_R * sinf(a)};
+		arcWorst			= fmaxf(arcWorst, DistToContour(&TestPath, 0, p));
+	}
+	CHECK(arcWorst <= WEUI_GFX_PATH_TOLERANCE + TEST_PATH_CIRCLE_ERR, "arc strays %f px", arcWorst);
 }
 
 static void Test_PathErrors(void) {
 	WeUi_Gfx_Path_Reset(&TestPath, NULL);
 	CHECK(WeUi_Gfx_Path_LineTo(&TestPath, 1.0f, 1.0f) == RET_STATE_ERR_EMPTY, "line from nowhere");
 	CHECK(TestPath.Broken && TestPath.PtsNum == 0, "a refused line left a trace");
+
+	WeUi_Gfx_Path_Reset(&TestPath, NULL);
+	CHECK(WeUi_Gfx_Path_Arc(&TestPath, 0.0f, 0.0f, 0.0f, 0.0f, M_PIf) == RET_STATE_ERR_PARAM &&
+			  TestPath.Broken,
+		  "zero-radius arc accepted");
 
 	WeUi_Gfx_Path_Reset(&TestPath, NULL);
 	WeUi_Gfx_Path_Rect(&TestPath, 0.0f, 0.0f, 1.0f, 1.0f);

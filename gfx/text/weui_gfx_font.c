@@ -303,9 +303,19 @@ RET_STATE_t WeUi_Gfx_Font_DrawTurned(const WeUi_Gfx_Font_t* pcFont,
 			if (sx < -1.0f || sy < -1.0f || sx > (float)pcGlyph->W || sy > (float)pcGlyph->H)
 				continue;
 
-			/* A turned glyph is sampled the same way: the pixels keep their shape */
-			const u8 level = WeUi_Gfx_Font_Level(pcFont, pcGlyph, (s16)floorf(sx + 0.5f),
-												 (s16)floorf(sy + 0.5f));
+			/* A turned glyph is resampled, not picked: the nearest mask pixel alone would
+			 * give a letter its stair-steps back at every angle but a right one */
+			const float fx = sx - 0.5f, fy = sy - 0.5f;
+			const s16 ix = (s16)floorf(fx), iy = (s16)floorf(fy);
+			const float tx = fx - (float)ix, ty = fy - (float)iy;
+			const float a = (float)WeUi_Gfx_Font_Level(pcFont, pcGlyph, ix, iy);
+			const float b = (float)WeUi_Gfx_Font_Level(pcFont, pcGlyph, (s16)(ix + 1), iy);
+			const float c = (float)WeUi_Gfx_Font_Level(pcFont, pcGlyph, ix, (s16)(iy + 1));
+			const float d =
+				(float)WeUi_Gfx_Font_Level(pcFont, pcGlyph, (s16)(ix + 1), (s16)(iy + 1));
+			const float top	   = a + (b - a) * tx;
+			const float bottom = c + (d - c) * tx;
+			const u8 level	   = (u8)(top + (bottom - top) * ty + 0.5f);
 			if (level == 0)
 				continue;
 			const u8 share = (u8)((u32)level * alpha / 15u);

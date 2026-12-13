@@ -252,8 +252,8 @@ RET_STATE_t WeUi_Gfx_Scene_GlyphTurned(WeUi_Gfx_Scene_t* pScene, const WeUi_Gfx_
 									   float cos, float sin) {
 	RETURN_IF_UNSUCCESS(WeUi_Gfx_Scene_Glyph(pScene, pcFont, pcGlyph, 0, 0, colour, alpha));
 	WeUi_Gfx_SceneItem_t* pItem = &pScene->Items[pScene->ItemsNum - 1];
-	pItem->Glyph.X				= x;
-	pItem->Glyph.Y				= y;
+	pItem->Glyph.X				= (WeUi_Gfx_PtPos_t)lroundf(x);
+	pItem->Glyph.Y				= (WeUi_Gfx_PtPos_t)lroundf(y);
 	pItem->Glyph.Turned			= true;
 	pItem->Glyph.Cx				= cx;
 	pItem->Glyph.Cy				= cy;
@@ -429,7 +429,15 @@ static u32 WeUi_Gfx_Scene_Hash(const WeUi_Gfx_Scene_t* pcScene,
 		h = WeUi_Gfx_Scene_Mix(h, (u32)(uintptr_t)pcGlyph->pcGlyph);
 		h = WeUi_Gfx_Scene_Mix(h, WeUi_Gfx_Transform_Color2Bytes(pcGlyph->Colour));
 		h = WeUi_Gfx_Scene_Mix(h, pcGlyph->Alpha);
-		return WeUi_Gfx_Scene_Mix(h, (u32)pcItem->Bounds.X0 | (u32)pcItem->Bounds.Y0 << 16);
+		h = WeUi_Gfx_Scene_Mix(h, (u32)(u16)pcGlyph->X | (u32)(u16)pcGlyph->Y << 16);
+		if (pcGlyph->Turned) {
+			h = WeUi_Gfx_Scene_Mix(h,
+								   WeUi_Gfx_Scene_Quant(pcGlyph->Cos, WEUI_GFX_SCENE_QUANT_FINE));
+			h = WeUi_Gfx_Scene_Mix(h,
+								   WeUi_Gfx_Scene_Quant(pcGlyph->Sin, WEUI_GFX_SCENE_QUANT_FINE));
+		}
+		return WeUi_Gfx_Scene_Mix(h,
+								  (u32)(u16)pcItem->Bounds.X0 | (u32)(u16)pcItem->Bounds.Y0 << 16);
 	}
 	if (pcItem->Kind == WEUI_GFX_SCENE_SOFT)
 		return WeUi_Gfx_Scene_MixSoft(h, pcItem);
