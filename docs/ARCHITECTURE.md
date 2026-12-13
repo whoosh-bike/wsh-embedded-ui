@@ -39,7 +39,7 @@ panel
 | `gfx/effects/` | Painters, solo effects, transitions and progress-driven particle morphs |
 | `gfx/scenemgr/` | Scene table, message ring, timeouts, overlay, transitions |
 | `gfx/sim/` | Game of Life |
-| `gfx/vector/` | Affine transforms, paths, antialiased raster, fills, masks, strokes, damage-tracked scenes |
+| `gfx/vector/` | Affine transforms, paths, antialiased raster, fills with ordered RGB565 dithering, masks, strokes, damage-tracked scenes |
 | `gfx/demo/` | Showpieces, one-shot actions |
 | `common/` | Colour types, PRNG, FPS helpers |
 | `fs/` | Asset storage |
@@ -87,7 +87,7 @@ primitive API:
 | Module | Responsibility |
 |---|---|
 | `weui_gfx_affine` | Float point, affine matrix, transform stack |
-| `weui_gfx_path` | Outline builder; curves flattened on the panel (Wang's formula) |
+| `weui_gfx_path` | Outline builder; curves flattened on the panel (Wang's formula), plus rect, round-rect and arc contours |
 | `weui_gfx_raster` | Exact coverage spans inside a clip rectangle, nonzero fill rule |
 | `weui_gfx_fill` | Solid colour, linear/radial gradients, opacity, soft spots |
 | `weui_gfx_mask` | Masks built from shapes; a paint keeps inside or outside |

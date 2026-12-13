@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-14
+
+- Fills dither their RGB565 output with an ordered 8×8 Bayer offset, and a soft spot mixes in 16-bit fixed point straight into the target, so 8-bit targets are unchanged and a slow ramp keeps its edges
+- `WeUi_Gfx_Path_RoundRect` and `WeUi_Gfx_Path_Arc` build the two shapes every panel plate and ring used to hand-roll, with tests for their points and their error cases
+- A turned glyph is resampled bilinearly instead of picking the nearest mask pixel, and the fingerprint follows its position, angle and sine, so rotated text keeps smooth edges and redraws when it moves
+
 ## 2026-12-07
 
 - `WEUI_USE_COMPONENT__MORPH` turns the LED lights' flight and field and the particle transition off together; it requires `WEUI_USE_COMPONENT__DOTS`, since a morph has no separate picture to fly

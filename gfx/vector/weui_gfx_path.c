@@ -9,6 +9,10 @@
 #define WEUI_GFX_PATH_SECOND_D		2.0f
 /* The inner Bernstein weights of a cubic: 3 u^2 t and 3 u t^2 */
 #define WEUI_GFX_PATH_BERNSTEIN_MID 3.0f
+#define WEUI_GFX_PATH_HALF			0.5f
+#define WEUI_GFX_PATH_QUARTER_TURN	(M_PIf * 0.5f)
+#define WEUI_GFX_PATH_ARC_ARM		(4.0f / 3.0f)
+#define WEUI_GFX_PATH_ARC_QUARTER	0.25f
 
 static RET_STATE_t WeUi_Gfx_Path_Fail(WeUi_Gfx_Path_t* pPath, RET_STATE_t rs) {
 	pPath->Broken = true;
@@ -169,4 +173,54 @@ RET_STATE_t WeUi_Gfx_Path_Rect(WeUi_Gfx_Path_t* pPath, float x0, float y0, float
 	RETURN_IF_UNSUCCESS(WeUi_Gfx_Path_LineTo(pPath, x1, y1));
 	RETURN_IF_UNSUCCESS(WeUi_Gfx_Path_LineTo(pPath, x0, y1));
 	return WeUi_Gfx_Path_Close(pPath);
+}
+
+RET_STATE_t WeUi_Gfx_Path_RoundRect(WeUi_Gfx_Path_t* pPath, float x0, float y0, float x1, float y1,
+									float r) {
+	if (x0 > x1)
+		SWAP(float, x0, x1);
+	if (y0 > y1)
+		SWAP(float, y0, y1);
+
+	const float maxR = fminf(x1 - x0, y1 - y0) * WEUI_GFX_PATH_HALF;
+	r				 = CUT_MIN_MAX(r, 0.0f, maxR);
+	if (r <= 0.0f)
+		return WeUi_Gfx_Path_Rect(pPath, x0, y0, x1, y1);
+
+	RETURN_IF_UNSUCCESS(WeUi_Gfx_Path_MoveTo(pPath, x0 + r, y0));
+	RETURN_IF_UNSUCCESS(WeUi_Gfx_Path_LineTo(pPath, x1 - r, y0));
+	RETURN_IF_UNSUCCESS(WeUi_Gfx_Path_QuadTo(pPath, x1, y0, x1, y0 + r));
+	RETURN_IF_UNSUCCESS(WeUi_Gfx_Path_LineTo(pPath, x1, y1 - r));
+	RETURN_IF_UNSUCCESS(WeUi_Gfx_Path_QuadTo(pPath, x1, y1, x1 - r, y1));
+	RETURN_IF_UNSUCCESS(WeUi_Gfx_Path_LineTo(pPath, x0 + r, y1));
+	RETURN_IF_UNSUCCESS(WeUi_Gfx_Path_QuadTo(pPath, x0, y1, x0, y1 - r));
+	RETURN_IF_UNSUCCESS(WeUi_Gfx_Path_LineTo(pPath, x0, y0 + r));
+	RETURN_IF_UNSUCCESS(WeUi_Gfx_Path_QuadTo(pPath, x0, y0, x0 + r, y0));
+	return WeUi_Gfx_Path_Close(pPath);
+}
+
+RET_STATE_t WeUi_Gfx_Path_Arc(WeUi_Gfx_Path_t* pPath, float cx, float cy, float r, float startRad,
+							  float sweepRad) {
+	if (!(r > 0.0f))
+		return WeUi_Gfx_Path_Fail(pPath, RET_STATE_ERR_PARAM);
+
+	const u32 segs =
+		GET_MAX(1u, WeUi_Gfx_Path_CeilPositive(fabsf(sweepRad) / WEUI_GFX_PATH_QUARTER_TURN));
+	const float step = sweepRad / (float)segs;
+	const float k	 = WEUI_GFX_PATH_ARC_ARM * tanf(step * WEUI_GFX_PATH_ARC_QUARTER);
+
+	float a0 = startRad;
+	float c0 = cosf(a0), s0 = sinf(a0);
+	RETURN_IF_UNSUCCESS(WeUi_Gfx_Path_MoveTo(pPath, cx + r * c0, cy + r * s0));
+	for (u32 i = 0; i < segs; i++) {
+		const float a1 = startRad + step * (float)(i + 1u);
+		const float c1 = cosf(a1), s1 = sinf(a1);
+		RETURN_IF_UNSUCCESS(WeUi_Gfx_Path_CubicTo(
+			pPath, cx + r * (c0 - k * s0), cy + r * (s0 + k * c0), cx + r * (c1 + k * s1),
+			cy + r * (s1 - k * c1), cx + r * c1, cy + r * s1));
+		a0 = a1;
+		c0 = c1;
+		s0 = s1;
+	}
+	return RET_STATE_SUCCESS;
 }
